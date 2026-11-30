@@ -1,0 +1,9 @@
+DICK - licence exceptions
+
+The ten race icons below are NOT covered by DICK's open licence.
+Source: Racial Abilities - I4 icons by IAmNotSimon - https://www.nexusmods.com/skyrimspecialedition/mods/93219
+Terms: use of the assets and modification are allowed with credit to IAmNotSimon; not allowed in paid mods; the original mod file may not be re-uploaded (DICK only uses the assets).
+Files (Interface/PNGIconInjector/base/): the icons for race_altmer, race_argonian, race_bosmer, race_breton, race_dunmer (recoloured white), race_imperial, race_khajiit, race_nord, race_orsimer, race_redguard.
+DICK is free and is not to be sold.
+
+PNGII icons bundled in the effects folder and a few others are used under the PNG Icon Injector asset-use permission (credit the creator).

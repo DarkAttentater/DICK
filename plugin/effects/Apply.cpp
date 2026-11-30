@@ -1,0 +1,1310 @@
+#include <bitset>
+#include <map>
+#include <set>
+#include <variant>
+#include <mutex>
+#include "Effects.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <nlohmann/json.hpp>
+#include <unordered_map>
+
+namespace daedra::plugin
+{
+	namespace
+	{
+		constexpr const char* kListPath = "_root.Menu_mc.inventoryLists.itemList";
+		constexpr double      kActiveEffectFormType = 18;  // Active Effects rows are magic-effect entries; spell rows are 22
+
+		std::atomic_bool g_pending{ false };
+		std::atomic_bool g_logRows{ false };  // one detailed per-row report after each menu open
+		std::atomic<int> g_settle{ 0 };       // extra spaced-out passes still owed after the menu opened
+
+		void Later(int a_frames, std::function<void()> a_fn)
+		{
+			if (const auto tasks = SKSE::GetTaskInterface()) {
+				tasks->AddUITask([a_frames, a_fn]() {
+					if (a_frames <= 0) {
+						a_fn();
+					} else {
+						Later(a_frames - 1, a_fn);
+					}
+				});
+			}
+		}
+
+		// Item icon labels learned from the Inventory menu, keyed by "plugin|0xLOCALID" (stable across load orders).
+		std::unordered_map<std::string, std::string> g_itemLabels;
+		std::atomic_bool                              g_learnPending{ false };
+		int                                           g_inventoryReports = 0;  // cap the diagnostic lines
+
+		std::filesystem::path LabelCachePath()
+		{
+			return "Data/SKSE/Plugins/DICK/cache/item-icon-labels.json";
+		}
+
+		void SaveLabelCache()
+		{
+			try {
+				nlohmann::json doc;
+				for (const auto& [k, v] : g_itemLabels) {
+					doc["labels"][k] = v;
+				}
+				std::error_code ec;
+				std::filesystem::create_directories(LabelCachePath().parent_path(), ec);
+				std::ofstream(LabelCachePath()) << doc.dump(1);
+			} catch (...) {
+			}
+		}
+
+		// Reads the open Inventory menu's rows and remembers the icon label of every armor and weapon.
+		int LearnLabels()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (!ui || !ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME)) {
+				return -1;
+			}
+			const auto menu = ui->GetMenu(RE::InventoryMenu::MENU_NAME);
+			if (!menu || !menu->uiMovie) {
+				return -1;
+			}
+			RE::GFxValue list, rows;
+			if (!menu->uiMovie->GetVariable(&list, kListPath) || !list.GetMember("_entryList", &rows) || !rows.IsArray() || rows.GetArraySize() == 0) {
+				return -1;
+			}
+			int learned = 0;
+			int withLabel = 0;
+			int armorRows = 0;
+			for (std::uint32_t i = 0; i < rows.GetArraySize(); ++i) {
+				RE::GFxValue row, typeVal, idVal, labelVal;
+				{
+					RE::GFxValue probeRow, probeLabel;
+					if (rows.GetElement(i, &probeRow) && probeRow.IsObject() && probeRow.GetMember("iconLabel", &probeLabel) && probeLabel.IsString()) {
+						++withLabel;
+					}
+				}
+				if (!rows.GetElement(i, &row) || !row.IsObject() || !row.GetMember("formType", &typeVal) || !typeVal.IsNumber() ||
+					!row.GetMember("formId", &idVal) || !idVal.IsNumber() || !row.GetMember("iconLabel", &labelVal) || !labelVal.IsString()) {
+					continue;
+				}
+				const auto type = static_cast<std::uint32_t>(typeVal.GetNumber());
+				if (type != static_cast<std::uint32_t>(RE::FormType::Armor) && type != static_cast<std::uint32_t>(RE::FormType::Weapon) &&
+					type != static_cast<std::uint32_t>(RE::FormType::AlchemyItem) && type != static_cast<std::uint32_t>(RE::FormType::Ingredient)) {
+					continue;
+				}
+				++armorRows;
+				const auto form = RE::TESForm::LookupByID(static_cast<std::uint32_t>(idVal.GetNumber()));
+				const auto key = ToString(MakeFormKey(form));
+				const std::string label = labelVal.GetString();
+				if (!form || label.empty() || key == "<none>") {
+					continue;
+				}
+				auto [it, inserted] = g_itemLabels.try_emplace(key, label);
+				if (inserted || it->second != label) {
+					it->second = label;
+					++learned;
+					SKSE::log::info("[effects] learned icon label: \"{}\" {} -> \"{}\"", form->GetName() ? form->GetName() : "", key, label);
+				}
+			}
+			if (learned > 0 || g_inventoryReports < 6) {
+				++g_inventoryReports;
+				SKSE::log::info("[effects] inventory: {} rows, {} with an iconLabel, {} armor or weapon rows, {} labels learned", rows.GetArraySize(), withLabel, armorRows, learned);
+			}
+			if (learned > 0) {
+				SaveLabelCache();
+			}
+			return learned;
+		}
+
+		using EffectsByMgef = std::unordered_multimap<std::uint32_t, RE::ActiveEffect*>;
+
+		// An Active Effects row identifies its effect by form id and its source only by the display
+		// name in `cardName` (spell / enchantment name, or the worn item's name with a suffix such as
+		// "(Legendary)"). Pair the row with an active effect whose names are consistent with that.
+		RE::ActiveEffect* FindEffect(const EffectsByMgef& a_byMgef, std::uint32_t a_mgefId, const std::string& a_cardName)
+		{
+			const auto [first, last] = a_byMgef.equal_range(a_mgefId);
+			if (first == last) {
+				return nullptr;
+			}
+			if (std::distance(first, last) == 1) {
+				return first->second;
+			}
+			auto consistent = [&](const char* a_name) {
+				return a_name && *a_name && !a_cardName.empty() &&
+				       (EqualsNoCase(a_name, a_cardName) || ContainsNoCase(a_cardName, a_name) || ContainsNoCase(a_name, a_cardName));
+			};
+			for (auto it = first; it != last; ++it) {
+				const auto ae = it->second;
+				if ((ae->spell && consistent(ae->spell->GetName())) || (ae->source && consistent(ae->source->GetName()))) {
+					return ae;
+				}
+			}
+			return nullptr;
+		}
+
+		// Extra columns of the Spells, Powers and Shouts tabs (Mod, Delivery, Cast, Casts, Effect, Cooldown). SkyUI does not carry this
+		// data, so it is added to each row as dick* members the DICK column definitions read. Returns how many members changed.
+		int ApplyMagicRows(RE::GFxMovieView& a_movie)
+		{
+			RE::GFxValue list, rows;
+			if (!a_movie.GetVariable(&list, kListPath) || !list.GetMember("_entryList", &rows) || !rows.IsArray() || rows.GetArraySize() == 0) {
+				return -1;
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const double magicka = player ? player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kMagicka) : 0.0;
+			int  changed = 0;
+			auto setString = [&](RE::GFxValue& a_row, const char* a_member, const std::string& a_value) {
+				RE::GFxValue cur;
+				if (a_row.GetMember(a_member, &cur) && cur.IsString() && a_value == cur.GetString()) {
+					return;
+				}
+				RE::GFxValue value;
+				a_movie.CreateString(&value, a_value.c_str());
+				if (a_row.SetMember(a_member, value)) {
+					++changed;
+				}
+			};
+			auto setNumber = [&](RE::GFxValue& a_row, const char* a_member, double a_value) {
+				RE::GFxValue cur;
+				if (a_row.GetMember(a_member, &cur) && cur.IsNumber() && cur.GetNumber() == a_value) {
+					return;
+				}
+				if (a_row.SetMember(a_member, RE::GFxValue(a_value))) {
+					++changed;
+				}
+			};
+			auto modName = [](const RE::TESForm* a_form) {
+				std::string name;
+				if (const auto file = a_form ? a_form->GetFile(0) : nullptr) {
+					name = file->GetFilename();
+					if (const auto dot = name.rfind('.'); dot != std::string::npos && dot > 0) {
+						name.resize(dot);
+					}
+				}
+				return name;
+			};
+			// Text that is too long for its column would spill over the next one: cut it and end with "..".
+			auto fit = [](std::string a_text, std::size_t a_max) {
+				if (a_text.size() <= a_max) {
+					return a_text;
+				}
+				std::size_t n = a_max > 2 ? a_max - 2 : a_max;
+				while (n > 0 && (static_cast<unsigned char>(a_text[n]) & 0xC0) == 0x80) {
+					--n;  // do not cut a multi-byte character
+				}
+				a_text.resize(n);
+				return a_text + "..";
+			};
+			auto round1 = [](double a_v) {
+				char buf[32];
+				std::snprintf(buf, sizeof(buf), "%g", std::round(a_v * 10.0) / 10.0);
+				return std::string(buf);
+			};
+			for (std::uint32_t i = 0; i < rows.GetArraySize(); ++i) {
+				RE::GFxValue row, typeVal, idVal;
+				if (!rows.GetElement(i, &row) || !row.IsObject() || !row.GetMember("formType", &typeVal) || !typeVal.IsNumber() ||
+					!row.GetMember("formId", &idVal) || !idVal.IsNumber()) {
+					continue;
+				}
+				const auto formType = static_cast<std::uint32_t>(typeVal.GetNumber());
+				if (formType == static_cast<std::uint32_t>(kActiveEffectFormType)) {
+					continue;
+				}
+				const auto form = RE::TESForm::LookupByID(static_cast<std::uint32_t>(idVal.GetNumber()));
+				if (!form) {
+					continue;
+				}
+				setString(row, "dickMod", fit(modName(form), 12));
+				if (const auto shout = form->As<RE::TESShout>()) {
+					std::string cooldown;
+					for (const auto& v : shout->variations) {
+						if (v.word) {
+							cooldown += (cooldown.empty() ? "" : "/") + round1(v.recoveryTime);
+						}
+					}
+					setString(row, "dickCooldown", cooldown.empty() ? "-" : cooldown + "s");
+					continue;
+				}
+				const auto spell = form->As<RE::SpellItem>();
+				if (!spell) {
+					continue;
+				}
+				using D = RE::MagicSystem::Delivery;
+				using C = RE::MagicSystem::CastingType;
+				const char* delivery = "-";
+				switch (spell->GetDelivery()) {
+				case D::kSelf:
+					delivery = "Self";
+					break;
+				case D::kTouch:
+					delivery = "Touch";
+					break;
+				case D::kAimed:
+					delivery = "Aimed";
+					break;
+				case D::kTargetActor:
+					delivery = "Target";
+					break;
+				case D::kTargetLocation:
+					delivery = "Location";
+					break;
+				default:
+					break;
+				}
+				setString(row, "dickDelivery", delivery);
+				const auto  cast = spell->GetCastingType();
+				const char* castText = cast == C::kConcentration ? "Hold" : cast == C::kConstantEffect ? "Constant" : "Instant";
+				setString(row, "dickCast", castText);
+				double cost = 0.0;
+				if (player) {
+					cost = spell->CalculateMagickaCost(player);
+				}
+				if (cost > 0.0 && cast != C::kConstantEffect) {
+					const double n = std::floor(magicka / cost);
+					setNumber(row, "dickCastsNum", n);
+					setString(row, "dickCasts", cast == C::kConcentration ? round1(magicka / cost) + "s" : std::to_string(static_cast<long long>(n)));
+				} else {
+					setNumber(row, "dickCastsNum", 0);
+					setString(row, "dickCasts", "-");
+				}
+				std::string effect;
+				if (const auto costliest = spell->GetCostliestEffectItem(); costliest && costliest->baseEffect && costliest->baseEffect->GetName()) {
+					effect = costliest->baseEffect->GetName();
+				}
+				setString(row, "dickEffect", effect.empty() ? "-" : fit(effect, 12));
+			}
+			if (changed > 0) {
+				RE::GFxValue lists;
+				if (a_movie.GetVariable(&lists, "_root.Menu_mc.inventoryLists") && lists.HasMember("InvalidateListData")) {
+					lists.Invoke("InvalidateListData");
+				} else {
+					list.Invoke("UpdateList");
+				}
+			}
+			return changed;
+		}
+
+		// Returns how many fields changed, or -1 when the list is not ready / not showing Active Effects.
+		std::string RaceLabelSuffix();
+
+		int ApplyRows()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (!ui || !ui->IsMenuOpen(RE::MagicMenu::MENU_NAME)) {
+				return -1;
+			}
+			const auto menu = ui->GetMenu(RE::MagicMenu::MENU_NAME);
+			if (!menu || !menu->uiMovie) {
+				return -1;
+			}
+			auto& movie = *menu->uiMovie;
+
+			// Active Effects is the last category tab; other tabs share the same list data.
+			{
+				RE::GFxValue lists, cat, art;
+				if (!movie.GetVariable(&lists, "_root.Menu_mc.inventoryLists") || !lists.GetMember("_currCategoryIndex", &cat) || !cat.IsNumber() ||
+					!movie.GetVariable(&art, "_root.Menu_mc._categoryListIconArt") || !art.IsArray() || art.GetArraySize() == 0) {
+					return -1;
+				}
+				if (static_cast<std::uint32_t>(cat.GetNumber()) != art.GetArraySize() - 1) {
+					return ApplyMagicRows(movie);  // Spells, Powers, Shouts: the extra DICK columns
+				}
+			}
+
+			RE::GFxValue list;
+			if (!movie.GetVariable(&list, kListPath)) {
+				return -1;
+			}
+			RE::GFxValue rows;
+			if (!list.GetMember("_entryList", &rows) || !rows.IsArray()) {
+				return -1;
+			}
+			const auto count = rows.GetArraySize();
+			if (count == 0) {
+				return -1;
+			}
+
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto target = player ? player->AsMagicTarget() : nullptr;
+			const auto effects = target ? target->GetActiveEffectList() : nullptr;
+			if (!effects) {
+				return -1;
+			}
+			EffectsByMgef byMgef;
+			for (auto* ae : *effects) {
+				if (!ae) {
+					continue;
+				}
+				if (const auto mgef = ae->effect ? ae->effect->baseEffect : ae->GetBaseObject()) {
+					byMgef.emplace(mgef->GetFormID(), ae);
+				}
+			}
+
+			const bool report = g_logRows.load();
+			int        changed = 0;
+			int        seen = 0;
+			int        matched = 0;
+			for (std::uint32_t i = 0; i < count; ++i) {
+				RE::GFxValue row;
+				if (!rows.GetElement(i, &row) || !row.IsObject()) {
+					continue;
+				}
+				RE::GFxValue typeVal, idVal, cardVal, nameVal, origTypeVal;
+				if (!row.GetMember("formType", &typeVal) || !typeVal.IsNumber() ||
+					(row.GetMember("daedraFormType", &origTypeVal) && origTypeVal.IsNumber() ? origTypeVal.GetNumber() : typeVal.GetNumber()) != kActiveEffectFormType ||
+					!row.GetMember("formId", &idVal) || !idVal.IsNumber() ||
+					!row.GetMember("effectName", &nameVal) || !nameVal.IsString()) {
+					continue;
+				}
+				row.GetMember("cardName", &cardVal);
+				const std::string cardName = cardVal.IsString() ? cardVal.GetString() : "";
+				const std::string effectName = nameVal.GetString();
+				// After iconFromWorn the row's formId is the item's; the effect id is kept in daedraFormId.
+				RE::GFxValue origVal;
+				const bool   hasOrig = row.GetMember("daedraFormId", &origVal) && origVal.IsNumber();
+				const auto   mgefId = static_cast<std::uint32_t>(hasOrig ? origVal.GetNumber() : idVal.GetNumber());
+				++seen;
+
+				const auto ae = FindEffect(byMgef, mgefId, cardName);
+				if (report) {
+					SKSE::log::info("[effects]   row {} effect=\"{}\" cardName=\"{}\" formId={:08X} -> {}", i, effectName, cardName, mgefId,
+						ae ? "paired with an active effect" : "no active effect paired");
+				}
+				if (!ae) {
+					continue;
+				}
+				++matched;
+				Facts facts;
+				if (!BuildFacts(ae, facts)) {
+					continue;
+				}
+				const auto assign = GetEngine().Resolve(facts);
+
+				// Sets a string member only when it differs, so repeated passes are cheap and idempotent.
+				auto setString = [&](const char* a_member, const std::string& a_value) {
+					RE::GFxValue cur;
+					if (row.GetMember(a_member, &cur) && cur.IsString() && a_value == cur.GetString()) {
+						return;
+					}
+					RE::GFxValue value;
+					movie.CreateString(&value, a_value.c_str());
+					if (row.SetMember(a_member, value)) {
+						++changed;
+						if (GetConfig().logMatches) {
+							const auto* rule = GetEngine().LastMatchedRule();
+							SKSE::log::info("[effects] apply: row {} \"{}\" [{}] {} -> \"{}\" (rule {})", i, effectName, cardName, a_member, a_value, rule ? rule->id : "?");
+						}
+					}
+				};
+				// Type column: a rule's typeText wins, otherwise the type is worked out from the source (works in any load order).
+				const std::string typeLabel = assign && assign->typeText ? *assign->typeText : ClassifyType(facts, *GetTypeRules());
+				if (report) {
+					SKSE::log::info("[effects]   row {} type=\"{}\" (source \"{}\" in {}, perk={}, racial={})", i, typeLabel, facts.source.name, facts.source.plugin, facts.source.perk.empty() ? "no" : facts.source.perk, facts.source.racial);
+				}
+				setString("effectType", typeLabel);
+				if (!GetConfig().applyToMenu || !assign) {
+					continue;  // source icons are off: only the Type column data is filled in
+				}
+
+				if (assign->iconLabel) {
+					std::string label = *assign->iconLabel;
+					if (label == "fx_racial") {
+						label += RaceLabelSuffix();
+					}
+					setString("iconLabel", label);
+				}
+				if (assign->iconSource) {
+					setString("iconSource", *assign->iconSource);
+				}
+				if (assign->sourceText) {  // Source column
+					setString("cardName", *assign->sourceText);
+				}
+				// Icons come from PNGII, which picks them from the row's form id (and type / keywords). To get the
+				// icon of another form, make the row impersonate that form. Originals are kept in daedra* members.
+				{
+					const RE::TESForm* target = nullptr;
+					const char*        via = "";
+					if (assign->iconAsForm) {
+						const auto dataHandler = RE::TESDataHandler::GetSingleton();
+						const auto fid = dataHandler ? dataHandler->LookupFormID(assign->iconAsForm->id, assign->iconAsForm->plugin) : 0;
+						target = fid ? RE::TESForm::LookupByID(fid) : nullptr;
+						via = "iconAsForm";
+					} else if (assign->iconFromWorn.value_or(false) && ae->source) {
+						target = ae->source;
+						via = "worn item";
+					} else if (assign->iconFromSource.value_or(false) && ae->spell) {
+						target = ae->spell;
+						via = "source";
+					}
+					if (target) {
+						const double targetId = target->GetFormID();
+						const double targetType = static_cast<double>(std::to_underlying(target->GetFormType()));
+						const bool   mimic = GetConfig().iconMimicType;
+						RE::GFxValue curId, curType;
+						row.GetMember("formId", &curId);
+						row.GetMember("formType", &curType);
+						const bool idDone = curId.IsNumber() && curId.GetNumber() == targetId;
+						const bool typeDone = !mimic || (curType.IsNumber() && curType.GetNumber() == targetType);
+						if (!(idDone && typeDone)) {
+							RE::GFxValue probe;
+							if (!row.GetMember("daedraFormId", &probe)) {
+								row.SetMember("daedraFormId", idVal);
+								row.SetMember("daedraFormType", typeVal);
+							}
+							bool ok = row.SetMember("formId", RE::GFxValue(targetId));
+							if (mimic) {
+								ok = row.SetMember("formType", RE::GFxValue(targetType)) && ok;
+								RE::GFxValue kws;
+								movie.CreateObject(&kws);
+								if (const auto kwForm = target->As<RE::BGSKeywordForm>()) {
+									kwForm->ForEachKeyword([&](RE::BGSKeyword* a_kw) {
+										if (a_kw && a_kw->GetFormEditorID() && *a_kw->GetFormEditorID()) {
+											kws.SetMember(a_kw->GetFormEditorID(), RE::GFxValue(true));
+										}
+										return RE::BSContainer::ForEachResult::kContinue;
+									});
+								}
+								row.SetMember("keywords", kws);
+							}
+							if (ok) {
+								++changed;
+								if (GetConfig().logMatches) {
+									const auto* rule = GetEngine().LastMatchedRule();
+									SKSE::log::info("[effects] apply: row {} \"{}\" [{}] now shows the icon of {} \"{}\" {:08X} (rule {})", i, effectName, cardName, via,
+										target->GetName() ? target->GetName() : "", target->GetFormID(), rule ? rule->id : "?");
+								}
+							}
+						}
+						// The item's own label (learned from the Inventory menu) gives armor its generic icon; an explicit rule label wins.
+						if (!assign->iconLabel) {
+							if (const auto learnt = g_itemLabels.find(ToString(MakeFormKey(target))); learnt != g_itemLabels.end()) {
+								setString("iconLabel", learnt->second);
+							}
+						}
+					}
+				}
+				if (assign->iconLabelOnly.value_or(false) && assign->iconLabel) {
+					RE::GFxValue curId;
+					if (row.GetMember("formId", &curId) && curId.IsNumber() && curId.GetNumber() != 0.0) {
+						RE::GFxValue probe;
+						if (!row.GetMember("daedraFormId", &probe)) {
+							row.SetMember("daedraFormId", idVal);
+							row.SetMember("daedraFormType", typeVal);
+						}
+						if (row.SetMember("formId", RE::GFxValue(0.0))) {
+							++changed;
+						}
+					}
+				}
+				if (assign->nameText) {  // Name column
+					setString("effectName", *assign->nameText);
+					setString("text", *assign->nameText);
+				}
+			}
+
+			if (report && seen > 0) {
+				g_logRows = false;
+				SKSE::log::info("[effects] apply: {} Active Effects rows, {} paired with an effect, {} fields changed", seen, matched, changed);
+			}
+			if (changed > 0) {
+				// A tab switch makes SkyUI rebuild the list and PNGII redraw the icons; do the same refresh here.
+				RE::GFxValue lists;
+				if (movie.GetVariable(&lists, "_root.Menu_mc.inventoryLists") && lists.HasMember("InvalidateListData")) {
+					lists.Invoke("InvalidateListData");
+				} else {
+					list.Invoke("UpdateList");
+				}
+			}
+			return changed;
+		}
+
+		// Asks SkyUI to redraw the list from the rows it already holds (no data change).
+		void RedrawActiveEffects()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (!ui || !ui->IsMenuOpen(RE::MagicMenu::MENU_NAME)) {
+				return;
+			}
+			const auto menu = ui->GetMenu(RE::MagicMenu::MENU_NAME);
+			if (!menu || !menu->uiMovie) {
+				return;
+			}
+			RE::GFxValue list;
+			if (menu->uiMovie->GetVariable(&list, kListPath) && list.HasMember("UpdateList")) {
+				list.Invoke("UpdateList");
+			}
+		}
+
+		// "_nord", "_dunmer" and so on for the player's race (empty for a race the icon pack has no emblem for): racial abilities show the race emblem.
+		std::string RaceLabelSuffix()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto race = player ? player->GetRace() : nullptr;
+			const char* edid = race ? race->GetFormEditorID() : nullptr;
+			if (!edid) {
+				return {};
+			}
+			static const std::pair<const char*, const char*> kRaces[] = { { "Nord", "nord" }, { "Imperial", "imperial" }, { "Breton", "breton" }, { "Redguard", "redguard" },
+				{ "DarkElf", "dunmer" }, { "HighElf", "altmer" }, { "WoodElf", "bosmer" }, { "Orc", "orsimer" }, { "Khajiit", "khajiit" }, { "Argonian", "argonian" } };
+			const std::string id = edid;
+			for (const auto& [key, token] : kRaces) {
+				if (id.rfind(key, 0) == 0) {
+					return std::string("_") + token;
+				}
+			}
+			return {};
+		}
+
+		std::atomic_bool g_totalsPending{ false };
+		std::string      g_craftViewKey;  // unused since beta26
+		// beta27: survival / Green Pact food fields come from other mods and only exist on the inventory-style rows. They are remembered per item here
+		// (learned while the inventory, container, barter or gift menu is open) and copied onto the same items in the crafting menus.
+		using FieldValue = std::variant<double, std::string>;
+		std::unordered_map<std::uint32_t, std::map<std::string, FieldValue>> g_foodFields;
+		const char* const kFoodFields[] = { "foodGreenPactDisplay", "foodGreenPact", "infoHunger", "SHHunger", "SHThirst", "restoreCold", "SHFW", "fWarmth" };
+
+		// SkyUI has no total value / total weight fields. Total Value and Total Weight columns (and sorting by them)
+		// read infoTotalValue / infoTotalWeight, so fill them in: value (or weight) times the stack count.
+		// Returns -1 when the list is not built yet, otherwise how many rows were changed.
+		// 0.12.0: the icon label of an enchantment (Enchanting Table, Enchantment tab). The rows have no form type PNGII can match, so DICK
+		// works out a label from the enchantment's first effect and puts it on the row; the rules in 22_Dark-Enchant-Effects.json turn it into an icon.
+		std::string EnchantLabel(const RE::EnchantmentItem* a_ench)
+		{
+			if (!a_ench || a_ench->effects.empty() || !a_ench->effects[0] || !a_ench->effects[0]->baseEffect) {
+				return {};
+			}
+			const auto* mgef = a_ench->effects[0]->baseEffect;
+			std::string edid = mgef->GetFormEditorID() ? mgef->GetFormEditorID() : "";
+			for (auto& ch : edid) {
+				ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+			}
+			const auto has = [&](const char* w) { return edid.find(w) != std::string::npos; };
+			using A = RE::EffectArchetypes::ArchetypeID;
+			using V = RE::ActorValue;
+			const auto arch = mgef->data.archetype;
+			const auto av = mgef->data.primaryAV;
+			if (arch == A::kAbsorb || has("absorb")) return "ench_absorb";
+			if (arch == A::kParalysis || has("paraly")) return "ench_paralyze";
+			if (arch == A::kSoulTrap || has("soultrap")) return "ench_soultrap";
+			if (arch == A::kTurnUndead || arch == A::kBanish || has("banish") || has("turnundead")) return "ench_banish";
+			if (arch == A::kDemoralize || arch == A::kCalm || arch == A::kFrenzy || has("fear")) return "ench_fear";
+			if (arch == A::kInvisibility) return "ench_invisibility";
+			if (has("waterbreath")) return "ench_waterbreathing";
+			switch (av) {
+			case V::kResistFire: return "ench_resist_fire";
+			case V::kResistFrost: return "ench_resist_frost";
+			case V::kResistShock: return "ench_resist_shock";
+			case V::kResistMagic: return "ench_resist_magic";
+			case V::kPoisonResist: return "ench_resist_poison";
+			case V::kDamageResist: return "ench_armor";
+			case V::kCarryWeight: return "ench_carryweight";
+			case V::kWeaponSpeedMult: return "ench_speed";
+			case V::kSpeedMult: return "ench_speed";
+			case V::kBowSpeedBonus: return "ench_bowspeed";
+			case V::kUnarmedDamage: return "ench_unarmed";
+			case V::kHealRate: case V::kHealRateMult: return "ench_regen_health";
+			case V::kMagickaRate: case V::kMagickaRateMult: return "ench_regen_magicka";
+			case V::kStaminaRate: case V::kStaminaRateMult: return "ench_regen_stamina";
+			case V::kOneHanded: return "ench_skill_onehanded";
+			case V::kTwoHanded: return "ench_skill_twohanded";
+			case V::kArchery: return "ench_skill_archery";
+			case V::kBlock: return "ench_skill_blocking";
+			case V::kSmithing: return "ench_skill_smithing";
+			case V::kHeavyArmor: return "ench_skill_heavyarmor";
+			case V::kLightArmor: return "ench_skill_lightarmor";
+			case V::kPickpocket: return "ench_skill_pickpocket";
+			case V::kLockpicking: return "ench_skill_lockpicking";
+			case V::kSneak: return "ench_skill_sneak";
+			case V::kAlchemy: return "ench_skill_alchemy";
+			case V::kSpeech: return "ench_skill_speechcraft";
+			case V::kAlteration: return "ench_skill_alteration";
+			case V::kConjuration: return "ench_skill_conjuration";
+			case V::kDestruction: return "ench_skill_destruction";
+			case V::kIllusion: return "ench_skill_illusion";
+			case V::kRestoration: return "ench_skill_restoration";
+			case V::kEnchanting: return "ench_skill_enchanting";
+			default: break;
+			}
+			const bool fortify = has("fortify") || arch == A::kPeakValueModifier;
+			const char* stat = av == V::kHealth ? "health" : av == V::kMagicka ? "magicka" : av == V::kStamina ? "stamina" : nullptr;
+			if (stat) {
+				return std::string(fortify ? "ench_fortify_" : "ench_damage_") + stat;
+			}
+			if (has("fire")) return "ench_damage_fire";
+			if (has("frost")) return "ench_damage_frost";
+			if (has("shock")) return "ench_damage_shock";
+			return "ench_other";
+		}
+
+		int ApplyTotals(std::string_view a_menuName)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (!ui || !ui->IsMenuOpen(a_menuName)) {
+				if (a_menuName == RE::CraftingMenu::MENU_NAME) {
+					g_craftViewKey.clear();
+				}
+				return -2;
+			}
+			const auto menu = ui->GetMenu(a_menuName);
+			if (!menu || !menu->uiMovie) {
+				return -2;
+			}
+			auto&         movie = *menu->uiMovie;
+			RE::GFxValue list, rows;
+			// The inventory-style menus keep their rows in inventoryLists.itemList. The crafting menus of SkyUI have their own list object; the
+			// path is not known for sure, so several are tried (the first that has rows is used and logged).
+			static const char* const kPaths[] = { kListPath, "_root.Menu.InventoryLists.itemList", "_root.Menu.InventoryLists.panelContainer.itemList", "_root.Menu_mc.CraftingLists.ItemsList", "_root.Menu_mc.CraftingLists.itemList", "_root.Menu_mc.CraftingLists.ItemList",
+				"_root.Menu_mc.CraftingLists._itemList", "_root.Menu_mc.craftingLists.itemList", "_root.Menu_mc.craftingLists.ItemsList" };
+			const char* usedPath = nullptr;
+			for (const auto path : kPaths) {
+				RE::GFxValue l, r;
+				if (movie.GetVariable(&l, path) && l.GetMember("_entryList", &r) && r.IsArray() && r.GetArraySize() > 0) {
+					list = l;
+					rows = r;
+					usedPath = path;
+					break;
+				}
+			}
+			if (!usedPath) {
+				if (a_menuName == RE::CraftingMenu::MENU_NAME) {
+					static std::atomic_int s_miss{ 0 };
+					const int              n = s_miss.fetch_add(1);
+					if (n == 40 || n == 400) {
+						SKSE::log::info("[effects] crafting menu: no known list path has rows; logging the menu structure");
+						DumpCraftingStructure();
+					}
+				}
+				return -1;
+			}
+			if (a_menuName == RE::CraftingMenu::MENU_NAME) {
+				// Beta20: log the first row of each kind of list (by form type and first name), and once the members of _root.Menu and of its item card.
+				static std::mutex                  s_mx;
+				static std::set<std::string>       s_seen;
+				static bool                        s_menuDumped = false;
+				RE::GFxValue first;
+				if (rows.GetElement(0, &first) && first.IsObject()) {
+					std::string keys, tag;
+					first.VisitMembers([&](const char* a_key, const RE::GFxValue& a_member) {
+						if (a_key) {
+							keys += std::string(keys.empty() ? "" : ", ") + a_key + (a_member.IsNumber() ? "=" + std::to_string(a_member.GetNumber()) : a_member.IsString() ? std::string("=\"") + a_member.GetString() + "\"" : "");
+							if (std::string_view(a_key) == "formType" && a_member.IsNumber()) {
+								tag = std::to_string(static_cast<int>(a_member.GetNumber()));
+							}
+						}
+					});
+					std::lock_guard lk(s_mx);
+					if (s_seen.size() < 12 && s_seen.insert(tag + "/" + std::to_string(rows.GetArraySize())).second) {
+						SKSE::log::info("[effects] crafting menu list: {} ({} rows); first row: {}", usedPath, rows.GetArraySize(), keys);
+						if (!s_menuDumped) {
+							s_menuDumped = true;
+							for (const char* p : { "_root.Menu", "_root.Menu.ItemInfo", "_root.Menu.ItemInfoHolder", "_root.Menu.ItemCard", "_root.Menu.ItemCard_mc", "_root.Menu.ItemInfo_mc" }) {
+								RE::GFxValue node;
+								if (movie.GetVariable(&node, p)) {
+									std::string names;
+									node.VisitMembers([&](const char* a_key, const RE::GFxValue& a_member) {
+										if (a_key) {
+											names += std::string(names.empty() ? "" : ", ") + a_key + (a_member.IsNumber() ? "=" + std::to_string(a_member.GetNumber()) : a_member.IsString() ? std::string("=\"") + a_member.GetString() + "\"" : "");
+										}
+									});
+									SKSE::log::info("[effects] crafting menu node {}: {}", p, names);
+								}
+							}
+						}
+					}
+				}
+			}
+			auto number = [](RE::GFxValue& a_row, const char* a_a, const char* a_b, double& a_out) {
+				RE::GFxValue v;
+				if (a_row.GetMember(a_a, &v) && v.IsNumber()) {
+					a_out = v.GetNumber();
+					return true;
+				}
+				if (a_b && a_row.GetMember(a_b, &v) && v.IsNumber()) {
+					a_out = v.GetNumber();
+					return true;
+				}
+				return false;
+			};
+			int changed = 0;
+			// Crafting menus (beta21/22): the Smelter and Tanning rack show the item that is broken down; the Grindstone and Workbench show the improved Damage
+			// and Armor of the item the item card is showing (found by name, because SkyUI's selection index does not match the rows).
+			const bool isCrafting = a_menuName == RE::CraftingMenu::MENU_NAME;
+			const RE::BSTArray<RE::CraftingSubMenus::ConstructibleObjectMenu::ItemEntry>* recipes = nullptr;
+			int                                                                           selIndex = -1, cardRow = -1;
+			double                                                                        improvedDamage = -1, improvedArmor = -1;
+			if (isCrafting) {
+				if (const auto cm = skyrim_cast<RE::CraftingMenu*>(menu.get())) {
+					if (const auto com = skyrim_cast<RE::CraftingSubMenus::ConstructibleObjectMenu*>(cm->GetCraftingSubMenu())) {
+						recipes = &com->recipes;
+					}
+				}
+				RE::GFxValue idx;
+				if (list.GetMember("_selectedIndex", &idx) && idx.IsNumber()) {
+					selIndex = static_cast<int>(idx.GetNumber());
+				}
+				auto baseName = [](std::string a_n) {
+					while (!a_n.empty() && a_n.back() == ' ') {
+						a_n.pop_back();
+					}
+					const auto p = a_n.rfind(" (");
+					if (p != std::string::npos && a_n.back() == ')') {
+						a_n.erase(p);
+					}
+					return a_n;
+				};
+				RE::GFxValue upd, d;
+				if (movie.GetVariable(&upd, "_root.Menu.ItemInfo.LastUpdateObj") && upd.IsObject()) {
+					const bool hasDamage = upd.GetMember("damage", &d) && d.IsNumber();
+					if (hasDamage) {
+						improvedDamage = d.GetNumber();
+					}
+					const bool hasArmor = upd.GetMember("armor", &d) && d.IsNumber();
+					if (hasArmor) {
+						improvedArmor = d.GetNumber();
+					}
+					RE::GFxValue nm;
+					if ((hasDamage || hasArmor) && upd.GetMember("name", &nm) && nm.IsString()) {
+						const std::string want = baseName(nm.GetString());
+						int               firstMatch = -1;
+						for (std::uint32_t i = 0; i < rows.GetArraySize(); ++i) {
+							RE::GFxValue r, t, fi;
+							if (!rows.GetElement(i, &r) || !r.IsObject() || !r.GetMember("text", &t) || !t.IsString() || baseName(t.GetString()) != want) {
+								continue;
+							}
+							if (firstMatch < 0) {
+								firstMatch = static_cast<int>(i);
+							}
+							if (r.GetMember("filteredIndex", &fi) && fi.IsNumber() && static_cast<int>(fi.GetNumber()) == selIndex) {
+								cardRow = static_cast<int>(i);
+								break;
+							}
+						}
+						if (cardRow < 0) {
+							cardRow = firstMatch;
+						}
+						static std::atomic_int s_cardLog{ 0 };
+						static std::string     s_lastCard;
+						std::string            names = std::string(nm.GetString()) + " -> row " + std::to_string(cardRow) + " damage=" + std::to_string(improvedDamage) + " armor=" + std::to_string(improvedArmor);
+						if (names != s_lastCard && s_cardLog.fetch_add(1) < 20) {
+							s_lastCard = names;
+							SKSE::log::info("[effects] crafting card: {} (selected index {})", names, selIndex);
+						}
+					}
+				}
+			}
+			// beta24: log the category (tab) entries of every kind of crafting list once: their flag numbers tell which view SkyUI picks.
+			if (isCrafting) {
+				static std::set<std::string> s_catSeen;
+				RE::GFxValue                 cats, el;
+				for (const char* path : { "_root.Menu.InventoryLists.CategoriesList", "_root.Menu.InventoryLists.categoriesList" }) {
+					if (movie.GetVariable(&cats, path) && cats.GetMember("_entryList", &el) && el.IsArray()) {
+						std::string line;
+						for (std::uint32_t k = 0; k < el.GetArraySize(); ++k) {
+							RE::GFxValue e, t, f;
+							if (el.GetElement(k, &e) && e.IsObject()) {
+								std::string txt = e.GetMember("text", &t) && t.IsString() ? t.GetString() : "?";
+								const double fl = e.GetMember("flag", &f) && f.IsNumber() ? f.GetNumber() : -1;
+								line += (line.empty() ? "" : "; ") + txt + "=" + std::to_string(static_cast<long long>(fl));
+							}
+						}
+						const std::string key = std::string(recipes ? "construct" : "improve") + "|" + line;
+						if (s_catSeen.size() < 8 && s_catSeen.insert(key).second) {
+							SKSE::log::info("[effects] crafting categories ({}, {} rows): {}", recipes ? "construct" : "improve", rows.GetArraySize(), line);
+						}
+						break;
+					}
+				}
+			}
+			// beta23: SkyUI picks the column view of a crafting list from the tab flag. The Grindstone and the Workbench both get the weapon view, and the
+			// Forge shares its default view with the Smelter and the Tanning rack, so the plugin asks the layout for the right view: weapon or armor columns
+			// for the improve lists, and the "FROM" view for the Smelter and the Tanning rack.
+			bool viewPending = false;
+			std::string subtype;
+			if (isCrafting && rows.GetArraySize() > 0) {
+				RE::GFxValue st;
+				if (movie.GetVariable(&st, "_root.Menu.InventoryLists._subtypeName") && st.IsString()) {
+					subtype = st.GetString();
+				}
+				// The tab (category) flag of the open list.
+				double tabFlag = -1;
+				{
+					RE::GFxValue cats, idx, entries, e, f;
+					for (const char* path : { "_root.Menu.InventoryLists.CategoriesList", "_root.Menu.InventoryLists.categoriesList" }) {
+						if (movie.GetVariable(&cats, path) && cats.GetMember("_selectedIndex", &idx) && idx.IsNumber() && cats.GetMember("_entryList", &entries) && entries.IsArray() &&
+							entries.GetElement(static_cast<std::uint32_t>(std::max(0.0, idx.GetNumber())), &e) && e.IsObject() && e.GetMember("flag", &f) && f.IsNumber()) {
+							tabFlag = f.GetNumber();
+							break;
+						}
+					}
+				}
+				RE::GFxValue r0, ft;
+				const double row0Type = rows.GetElement(0, &r0) && r0.IsObject() && r0.GetMember("formType", &ft) && ft.IsNumber() ? ft.GetNumber() : -1;
+				const auto   cm = skyrim_cast<RE::CraftingMenu*>(menu.get());
+				const auto   sub = cm ? cm->GetCraftingSubMenu() : nullptr;
+				// SkyUI's flag numbers (read from its Flash code): craft weapons 1, craft armor 4; the flags below belong to views of DICK's own (add_columns_0111.py)
+				double      wantFlag = -1;
+				const char* wantName = nullptr;
+				if (subtype.find("Enchant") != std::string::npos) {
+					if (tabFlag == 5) {
+						wantFlag = 4096;  // enchanting table, Item tab: damage and armor columns
+						wantName = "enchant items";
+					} else if (tabFlag == 64) {
+						wantFlag = 65536;  // enchanting table, Soul Gem tab: soul size column
+						wantName = "enchant soul gems";
+					}
+				} else if (subtype == "Smithing" || (subtype.empty() && !recipes)) {
+					if (row0Type == 26) {
+						wantFlag = 4;
+						wantName = "armor";
+					} else if (row0Type == 41) {
+						wantFlag = 1;
+						wantName = "weapons";
+					}
+				} else if (recipes) {
+					if (sub && sub->furniture && (sub->furniture->HasKeywordString("CraftingSmelter") || sub->furniture->HasKeywordString("CraftingTanningRack"))) {
+						wantFlag = 1073741824;
+						wantName = "from";
+					} else if (row0Type == 46 && tabFlag != 4 && tabFlag != 8) {
+						wantFlag = 131072;  // cooking pot and oven: food columns
+						wantName = "food";
+					}
+				}
+				RE::GFxValue layout;
+				if (list.GetMember("layout", &layout) && layout.IsObject()) {
+					RE::GFxValue lf, av, vl;
+					const double current = layout.GetMember("_lastFilterFlag", &lf) && lf.IsNumber() ? lf.GetNumber() : -2.0;
+					static std::set<std::string> s_diag;
+					{
+						const double active = layout.GetMember("_activeViewIndex", &av) && av.IsNumber() ? av.GetNumber() : -1.0;
+						const double views = layout.GetMember("_viewList", &vl) && vl.IsArray() ? static_cast<double>(vl.GetArraySize()) : -1.0;
+						const std::string key = subtype + "|" + std::to_string(static_cast<long long>(tabFlag)) + "|" + std::to_string(static_cast<long long>(current)) + "|" + std::to_string(static_cast<long long>(active));
+						if (s_diag.size() < 40 && s_diag.insert(key).second) {
+							SKSE::log::info("[effects] crafting layout: subtype \"{}\" tab flag {} layout flag {} active view {} of {} (row0 type {}) wants {}", subtype, tabFlag, current, active, views, row0Type, wantName ? wantName : "default");
+						}
+					}
+					if (wantName && current != wantFlag) {  // SkyUI resets the view whenever it handles a tab change or refreshes the list: switch again whenever it differs
+						RE::GFxValue flag(wantFlag), res;
+						const bool   ok = layout.Invoke("changeFilterFlag", &res, &flag, 1);
+						static std::atomic_int s_viewLog{ 0 };
+						if (s_viewLog.fetch_add(1) < 80) {
+							SKSE::log::info("[effects] crafting view {}: layout was on flag {}, {}", wantName, current, ok ? "switched" : "switch call failed");
+						}
+						if (ok) {
+							list.Invoke("UpdateList");
+						}
+					}
+				} else {
+					viewPending = true;  // the layout is not built yet: look again shortly
+				}
+			}
+			RE::CraftingSubMenus::EnchantConstructMenu* enchSub = nullptr;
+			if (isCrafting) {
+				const auto cmenu = skyrim_cast<RE::CraftingMenu*>(menu.get());
+				enchSub = cmenu ? skyrim_cast<RE::CraftingSubMenus::EnchantConstructMenu*>(cmenu->GetCraftingSubMenu()) : nullptr;
+			}
+			for (std::uint32_t i = 0; i < rows.GetArraySize(); ++i) {
+				RE::GFxValue row;
+				if (!rows.GetElement(i, &row) || !row.IsObject()) {
+					continue;
+				}
+				if (enchSub && GetConfig().enchantIcons) {
+					// Enchantment tab: the row is one of the table's enchantment entries; its index and name must agree before a label is set.
+					double ix = -1;
+					RE::GFxValue tx;
+					if (number(row, "itemIndex", nullptr, ix) && ix >= 0 && ix < enchSub->listEntries.size() && row.GetMember("text", &tx) && tx.IsString()) {
+						const auto& entry = enchSub->listEntries[static_cast<std::uint32_t>(ix)];
+						const auto  flags = entry ? static_cast<std::uint32_t>(entry->filterFlag.underlying()) : 0u;
+						if (entry && (flags & 0x30) && !(flags & 0xF)) {  // EffectWeapon / EffectArmor only
+							const auto* ee = static_cast<RE::CraftingSubMenus::EnchantConstructMenu::EnchantmentEntry*>(entry.get());
+							const auto  label = EnchantLabel(ee->data);
+							static std::atomic_int s_enchLog{ 0 };
+							if (s_enchLog.fetch_add(1) < 12) {
+								SKSE::log::info("[effects] enchantment row {} \"{}\": label \"{}\"", i, tx.GetString(), label);
+							}
+							if (!label.empty() && label != "ench_other") {
+								RE::GFxValue old;
+								if (!row.GetMember("iconLabel", &old) || !old.IsString() || label != old.GetString()) {
+									RE::GFxValue sv;
+									movie.CreateString(&sv, label.c_str());
+									row.SetMember("iconLabel", sv);
+									++changed;
+								}
+							}
+						}
+					}
+				}
+				double count = 1, value = 0, weight = 0;
+				number(row, "count", nullptr, count);
+				if (count < 1) {
+					count = 1;
+				}
+				const bool hasValue = number(row, "infoValue", "value", value);
+				const bool hasWeight = number(row, "infoWeight", "weight", weight);
+				if (hasValue) {
+					const double total = std::round(value * count);
+					RE::GFxValue old;
+					if (!row.GetMember("infoTotalValue", &old) || !old.IsNumber() || old.GetNumber() != total) {
+						row.SetMember("infoTotalValue", RE::GFxValue(total));
+						++changed;
+					}
+				}
+				// Weapon / armor facts for the extra columns (Base Damage, Speed, Reach, Stagger, Base Armor, Slot).
+				{
+					RE::GFxValue idVal, typeVal;
+					if (row.GetMember("formId", &idVal) && idVal.IsNumber()) {
+						const auto form = RE::TESForm::LookupByID(static_cast<std::uint32_t>(idVal.GetNumber()));
+						auto setNum = [&](const char* a_name, double a_v) {
+							RE::GFxValue old;
+							if (!row.GetMember(a_name, &old) || !old.IsNumber() || old.GetNumber() != a_v) {
+								row.SetMember(a_name, RE::GFxValue(a_v));
+								++changed;
+							}
+						};
+						auto round2 = [](double a_v) { return std::round(a_v * 100.0) / 100.0; };
+						if (const auto weap = form ? form->As<RE::TESObjectWEAP>() : nullptr) {
+							setNum("infoBaseDamage", weap->GetAttackDamage());
+							setNum("infoSpeed", round2(weap->weaponData.speed));
+							setNum("infoReach", round2(weap->weaponData.reach));
+							setNum("infoStagger", round2(weap->weaponData.staggerValue));
+						} else if (const auto ammo = form ? form->As<RE::TESAmmo>() : nullptr) {
+							setNum("infoBaseDamage", ammo->data.damage);
+						} else if (const auto armo = form ? form->As<RE::TESObjectARMO>() : nullptr) {
+							setNum("infoBaseArmor", std::round(armo->armorRating / 100.0));
+							// Survival Mode warmth (UESP Skyrim:Cold): head, body, hands and feet pieces give 8/18/29, 17/27/54 or 7/13/24 points for a cold,
+							// normal or warm item. The tier comes from the Survival_ArmorCold / Survival_ArmorWarm keywords (none = normal).
+							{
+								const auto mask = static_cast<std::uint32_t>(armo->GetSlotMask().underlying());
+								const int  tier = armo->HasKeywordString("Survival_ArmorWarm") ? 2 : armo->HasKeywordString("Survival_ArmorCold") ? 0 : 1;
+								static const int kHead[3] = { 8, 18, 29 }, kBody[3] = { 17, 27, 54 }, kHand[3] = { 7, 13, 24 };
+								int        warmth = 0;
+								const bool bodyAndHead = armo->HasKeywordString("Survival_BodyAndHead");
+								// An item counts once, by its main slot (body, then head, then hands, then feet); the keyword Survival_BodyAndHead (hooded robes)
+								// gives it the body and the head value. Circlets (slot 42 alone), jewelry and shields have no warmth.
+								if (bodyAndHead) {
+									warmth = kBody[tier] + kHead[tier];
+								} else if (mask & (1u << 2)) {
+									warmth = kBody[tier];  // slot 32
+								} else if (mask & ((1u << 0) | (1u << 1))) {
+									warmth = kHead[tier];  // slots 30 and 31
+								} else if (mask & (1u << 3)) {
+									warmth = kHand[tier];  // slot 33
+								} else if (mask & (1u << 7)) {
+									warmth = kHand[tier];  // slot 37 (feet)
+								}
+								setNum("infoWarmth", static_cast<double>(warmth));
+								
+							}
+							RE::GFxValue old;
+							if (!row.GetMember("bipedSlotsDisplay", &old) || !old.IsString()) {
+								std::string slots;
+								const auto  mask = static_cast<std::uint32_t>(armo->GetSlotMask().underlying());
+								for (int b = 0; b < 32; ++b) {
+									if (mask & (1u << b)) {
+										slots += (slots.empty() ? "" : ",") + std::to_string(b + 30);
+									}
+								}
+								RE::GFxValue s;
+								movie.CreateString(&s, slots.empty() ? "-" : slots.c_str());
+								row.SetMember("bipedSlotsDisplay", s);
+								++changed;
+							}
+						}
+					}
+				}
+				if (!isCrafting) {
+					RE::GFxValue fidv;
+					if (row.GetMember("formId", &fidv) && fidv.IsNumber()) {
+						std::map<std::string, FieldValue> got;
+						for (const char* name : kFoodFields) {
+							RE::GFxValue v;
+							if (row.GetMember(name, &v)) {
+								if (v.IsNumber()) {
+									got[name] = v.GetNumber();
+								} else if (v.IsString() && v.GetString()) {
+									got[name] = std::string(v.GetString());
+								} else if (v.IsBool()) {
+									got[name] = v.GetBool() ? 1.0 : 0.0;
+								}
+							}
+						}
+						if (!got.empty()) {
+							g_foodFields[static_cast<std::uint32_t>(fidv.GetNumber())] = std::move(got);
+						}
+					}
+				}
+				if (isCrafting) {
+					auto setNum = [&](const char* a_name, double a_v) {
+						RE::GFxValue old;
+						if (!row.GetMember(a_name, &old) || !old.IsNumber() || old.GetNumber() != a_v) {
+							row.SetMember(a_name, RE::GFxValue(a_v));
+							++changed;
+						}
+					};
+					double     cur = 0;
+					const bool isCardRow = static_cast<int>(i) == cardRow;
+					if (number(row, "damage", nullptr, cur)) {
+						setNum("infoDamage", std::round(isCardRow && improvedDamage >= 0 ? improvedDamage : cur));
+					}
+					if (number(row, "armor", nullptr, cur)) {
+						setNum("infoArmor", std::round(isCardRow && improvedArmor >= 0 ? improvedArmor : cur));
+					}
+					auto setStr = [&](const char* a_name, const std::string& a_v) {
+						RE::GFxValue old;
+						if (!row.GetMember(a_name, &old) || !old.IsString() || a_v != old.GetString()) {
+							RE::GFxValue sv;
+							movie.CreateString(&sv, a_v.c_str());
+							row.SetMember(a_name, sv);
+							++changed;
+						}
+					};
+					{
+						double       v = 0, w = 0;
+						RE::GFxValue old;
+						if (!(row.GetMember("infoValue", &old) && old.IsNumber()) && number(row, "value", nullptr, v)) {
+							setNum("infoValue", v);  // the Alchemy list has no infoValue: its Value column read nothing
+						}
+						if (!(row.GetMember("infoWeight", &old) && old.IsNumber()) && number(row, "weight", nullptr, w)) {
+							setNum("infoWeight", w);
+						}
+						if (!(row.GetMember("infoValueWeight", &old) && old.IsNumber()) && number(row, "value", nullptr, v) && number(row, "weight", nullptr, w)) {
+							setNum("infoValueWeight", w > 0 ? std::round(v / w * 100.0) / 100.0 : 0.0);
+						}
+					}
+					RE::GFxValue fidv;
+					if (row.GetMember("formId", &fidv) && fidv.IsNumber()) {
+						const auto fid = static_cast<std::uint32_t>(fidv.GetNumber());
+						const auto frm = RE::TESForm::LookupByID(fid);
+						if (const auto ing = frm ? frm->As<RE::IngredientItem>() : nullptr) {
+							const int known = static_cast<int>(std::bitset<4>(ing->gamedata.knownEffectFlags & 0xF).count());
+							setNum("dickKnownNum", known);
+							setStr("dickKnown", known == 0 ? std::string("None") : known >= 4 ? std::string("All") : std::to_string(known) + "/4");
+						} else if (const auto gem = frm ? frm->As<RE::TESSoulGem>() : nullptr) {
+							static const char* const kSoul[] = { "Empty", "Petty", "Lesser", "Common", "Greater", "Grand", "Black" };
+							const int level = std::clamp(static_cast<int>(gem->GetContainedSoul()), 0, 6);
+							setNum("soulSize", level);
+							{
+								RE::GFxValue gs;
+								if (!(row.GetMember("gemSize", &gs) && gs.IsNumber())) {
+									setNum("gemSize", std::clamp(static_cast<int>(gem->GetMaximumCapacity()), 0, 5));  // 1 petty .. 5 grand, as SkyUI numbers it
+								}
+							}
+							setStr("soulSizeDisplay", kSoul[level]);
+						}
+						if (const auto it = g_foodFields.find(fid); it != g_foodFields.end()) {
+							for (const auto& [name, val] : it->second) {
+								RE::GFxValue old;
+								if (const auto* d = std::get_if<double>(&val)) {
+									if (!row.GetMember(name.c_str(), &old) || !old.IsNumber() || old.GetNumber() != *d) {
+										row.SetMember(name.c_str(), RE::GFxValue(*d));
+										++changed;
+									}
+								} else {
+									setStr(name.c_str(), std::get<std::string>(val));
+								}
+							}
+						}
+					}
+					double itemIndex = -1;
+					if (recipes && number(row, "itemIndex", nullptr, itemIndex) && itemIndex >= 0 && itemIndex < recipes->size()) {
+						const auto obj = (*recipes)[static_cast<std::uint32_t>(itemIndex)].constructibleObject;
+						if (obj) {
+							std::string text;
+							obj->requiredItems.ForEachContainerObject([&](RE::ContainerObject& a_o) {
+								if (a_o.obj) {
+									const char* n = a_o.obj->GetName();
+									text += (text.empty() ? "" : ", ") + std::string(n && *n ? n : "?") + (a_o.count > 1 ? " (" + std::to_string(a_o.count) + ")" : "");
+								}
+								return RE::BSContainer::ForEachResult::kContinue;
+							});
+							RE::GFxValue old;
+							if (!text.empty() && (!row.GetMember("infoIngredient", &old) || !old.IsString() || text != old.GetString())) {
+								RE::GFxValue sv;
+								movie.CreateString(&sv, text.c_str());
+								row.SetMember("infoIngredient", sv);
+								++changed;
+							}
+						}
+					}
+				}
+				if (hasWeight) {
+					const double total = std::round(weight * count * 100.0) / 100.0;
+					RE::GFxValue old;
+					if (!row.GetMember("infoTotalWeight", &old) || !old.IsNumber() || old.GetNumber() != total) {
+						row.SetMember("infoTotalWeight", RE::GFxValue(total));
+						++changed;
+					}
+				}
+			}
+			if (changed > 0) {
+				RE::GFxValue lists;
+				if (movie.GetVariable(&lists, "_root.Menu_mc.inventoryLists") && lists.HasMember("InvalidateListData")) {
+					lists.Invoke("InvalidateListData");
+				} else {
+					list.Invoke("UpdateList");
+				}
+			}
+			if (viewPending && changed == 0) {
+				return -1;
+			}
+			return changed;
+		}
+	}
+
+	void RequestRowReport()
+	{
+		g_settle = 3;
+		g_logRows = true;
+	}
+
+	void ScheduleApply(int a_retries)
+	{
+		if (g_pending.exchange(true)) {
+			return;  // one queued task is enough
+		}
+		const auto tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			g_pending = false;
+			return;
+		}
+		tasks->AddUITask([a_retries]() {
+			g_pending = false;
+			try {
+				const auto result = ApplyRows();
+				// PNGII and SkyUI keep rebuilding rows after the menu opens, so repeat a few times, spaced out, until it settles.
+				if (result > 0 && g_settle > 0) {
+					--g_settle;
+					Later(20, [] { ScheduleApply(2); });
+				} else if (result > 0) {
+					Later(40, [] { RedrawActiveEffects(); });  // the icon mod draws rows lazily: ask for one more redraw once the rows are final
+				}
+				// List not built yet (menu just opened): look again next frame.
+				if (result < 0 && a_retries > 0) {
+					ScheduleApply(a_retries - 1);
+				}
+			} catch (const std::exception& e) {
+				SKSE::log::error("[effects] apply failed: {}", e.what());
+			} catch (...) {
+				SKSE::log::error("[effects] apply failed");
+			}
+		});
+	}
+}
+
+namespace daedra::plugin
+{
+	// beta24: once per session, logs the category (tab) flags of the Magic menu, to learn SkyUI's flag numbers.
+	void LogMagicCategories()
+	{
+		static std::atomic_bool s_done{ false };
+		if (s_done.exchange(true)) {
+			return;
+		}
+		Later(60, [] {
+			try {
+				const auto ui = RE::UI::GetSingleton();
+				const auto menu = ui ? ui->GetMenu(RE::MagicMenu::MENU_NAME) : nullptr;
+				if (!menu || !menu->uiMovie) {
+					return;
+				}
+				RE::GFxValue cats, el;
+				for (const char* path : { "_root.Menu_mc.inventoryLists.categoriesList", "_root.Menu_mc.inventoryLists.CategoriesList", "_root.Menu_mc.inventoryLists.panelContainer.categoriesList" }) {
+					if (menu->uiMovie->GetVariable(&cats, path) && cats.GetMember("_entryList", &el) && el.IsArray()) {
+						std::string line;
+						for (std::uint32_t k = 0; k < el.GetArraySize(); ++k) {
+							RE::GFxValue e, t, f;
+							if (el.GetElement(k, &e) && e.IsObject()) {
+								std::string txt = e.GetMember("text", &t) && t.IsString() ? t.GetString() : "?";
+								const double fl = e.GetMember("flag", &f) && f.IsNumber() ? f.GetNumber() : -1;
+								line += (line.empty() ? "" : "; ") + txt + "=" + std::to_string(static_cast<long long>(fl));
+							}
+						}
+						SKSE::log::info("[effects] magic categories: {}", line);
+						return;
+					}
+				}
+				SKSE::log::info("[effects] magic categories: list not found");
+			} catch (...) {
+			}
+		});
+	}
+
+	void ScheduleTotals(int a_retries)
+	{
+		if (g_totalsPending.exchange(true)) {
+			return;
+		}
+		const auto tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			g_totalsPending = false;
+			return;
+		}
+		tasks->AddUITask([a_retries]() {
+			g_totalsPending = false;
+			try {
+				int  best = -2;
+				for (const std::string_view name : { RE::InventoryMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME, RE::BarterMenu::MENU_NAME, RE::GiftMenu::MENU_NAME, RE::CraftingMenu::MENU_NAME }) {
+					best = (std::max)(best, ApplyTotals(name));
+				}
+				if (best == -1 && a_retries > 0) {
+					ScheduleTotals(a_retries - 1);
+				}
+				// The crafting item card and SkyUI's row data settle a few frames after an input: look again twice (beta21).
+				if (a_retries >= 2) {
+					if (const auto ui = RE::UI::GetSingleton(); ui && ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME)) {
+						Later(8, [] { ScheduleTotals(1); });
+						Later(30, [] { ScheduleTotals(1); });
+					}
+				}
+			} catch (...) {
+			}
+		});
+	}
+
+	void LoadLabelCache()
+	{
+		try {
+			std::ifstream in(LabelCachePath());
+			if (!in) {
+				return;
+			}
+			const auto doc = nlohmann::json::parse(in, nullptr, false);
+			if (doc.is_object() && doc.contains("labels") && doc["labels"].is_object()) {
+				for (auto it = doc["labels"].begin(); it != doc["labels"].end(); ++it) {
+					if (it.value().is_string()) {
+						g_itemLabels[it.key()] = it.value().get<std::string>();
+					}
+				}
+			}
+			SKSE::log::info("[effects] Loaded {} cached item icon labels", g_itemLabels.size());
+		} catch (...) {
+		}
+	}
+
+	void ScheduleLearnLabels(int a_retries)
+	{
+		if (!GetConfig().applyToMenu || g_learnPending.exchange(true)) {
+			return;
+		}
+		const auto tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			g_learnPending = false;
+			return;
+		}
+		tasks->AddUITask([a_retries]() {
+			g_learnPending = false;
+			try {
+				const auto result = LearnLabels();
+				if (result < 0 && a_retries > 0) {
+					ScheduleLearnLabels(a_retries - 1);
+				}
+			} catch (...) {
+			}
+		});
+	}
+}

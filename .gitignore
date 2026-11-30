@@ -1,0 +1,12 @@
+# build output
+build/
+**/build/
+*.dll
+*.lib
+*.exp
+*.pdb
+*.obj
+*.ilk
+# python
+__pycache__/
+*.pyc

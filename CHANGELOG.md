@@ -4,6 +4,15 @@ Versioning: MAJOR.MINOR.PATCH. 0.9.x = test builds before the first public relea
 and its own zip in `releases\` (older zips are kept for rollback; on 2026-11-09 the 0.9.3 to 0.9.12 zips were moved to `releases\_archive` and the numbering restarted at 0.9.3). 1.0.0 is the first build that passes the in-game checklist with
 AIT, THICC and BOOBIES removed and the borrowed icons replaced. Add one entry per build, newest first.
 
+## 0.12.1
+
+Icon release. The plugin is rebuilt as 0.12.1 with no functional changes (version number only):
+
+- Items that fell back to the generic mushroom (default_ingredient) or mallet (misc_tool) icon now have better-matching icons: the six Puzzle Dungeon wheat variants (own colour each), Taproot, Jarrin Root and the Reliquary of Myth plants (herb bundle), Bone Meal, Void Salt, Fire, Frost and Void Salts, Salt Pile (and CC Healing Salts), Mammoth Tusk Powder, Unmelting Snow, Ash Sample, Eldergleam Sap, Werebeast Blood, the three embalming tools, Saw, Oar, Bellows, Broom, Pitchforks, War Horns, Tongs, Hammer, Scissors, torture tools, Soul Gem Shard and Torpor ingredients, Briar Heart, Wood Warbler Egg, Pickaxe and Woodcutter's Axe tokens. Modded items still use the generic icons by keyword.
+- New multi-colour icons (up to four colours each) for wine, amphora, butterfly, dragonfly, eyeball, dragon claw, artifact, card, clutter, comb, compass, flask, jar, mirror, satchel, tool, flag, roll of paper and ten Active Effects icons (bow speed, invisibility, noise, paralysis, rally, reanimate, shout, speech, speed, unarmed).
+- Recoloured: scarf, small mask, wing and hair icons (clothing cream), default effect icon (magic blue), the ingredient mushroom.
+- Salt, powder, ash and snow icons are drawn from the in-game models and textures.
+
 ## 0.12.0
 
 Everything from the 0.11.1 and 0.12.0 test builds (the betas below) in one release:

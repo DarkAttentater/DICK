@@ -1,0 +1,20 @@
+DICK - Dark's Icon & Category Kit: SKSE plugin (DICK.dll)
+Copyright (C) 2026 DarkAttentater
+
+DICK.dll contains two modules: the in-game sort menu and the Active Effects rule engine (the latter was developed as
+"DAEDRA - Dark's Active Effect Display & Rule Assistant", never published separately, and is now part of DICK).
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+General Public License for more details.
+
+DICK.dll links CommonLibSSE-NG, which is GPL-3.0-or-later with a modding exception (see
+plugin/extern/CommonLibSSE-NG/EXCEPTIONS.md). The full licence text is in LICENSE.
+
+This licence covers the plugin source code. DICK's icons and data files keep their own licences and credits
+(OPEN_ICON_CREDITS.txt, LICENSE_EXCEPTIONS.txt). Source: the plugin/ folder of the DICK project (include it with the
+release or link to it from the mod page).
