@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	namespace
 	{
@@ -315,7 +315,7 @@ namespace daedra::plugin
 	}
 }
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	FormKey MakeFormKey(const RE::TESForm* a_form)
 	{

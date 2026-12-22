@@ -1,10 +1,10 @@
-#include "daedra/Facts.h"
+#include "dick_fx/Facts.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 
-namespace daedra
+namespace dick::fx
 {
 	const char* ToString(SourceKind a_kind) noexcept
 	{

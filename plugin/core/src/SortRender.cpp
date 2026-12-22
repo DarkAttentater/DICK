@@ -540,6 +540,201 @@ namespace dick
 		return written;
 	}
 
+	// Inventory Injector only reads <plugin name>.json, so DICK.json is one file that is rebuilt from the master: a rule with "_icon" and "_set"
+	// gets the icon keys back when the set is on; a rule whose assign ends up empty is dropped; the helper keys never reach the output.
+	std::string BuildI4Rules(const std::string& a_master, const std::function<bool(const std::string&)>& a_isOn, bool* a_ok)
+	{
+		using ojson = nlohmann::ordered_json;
+		auto doc = ojson::parse(a_master, nullptr, false, true);
+		if (a_ok) {
+			*a_ok = !doc.is_discarded() && doc.is_object() && doc.contains("rules") && doc["rules"].is_array();
+		}
+		if (doc.is_discarded() || !doc.is_object() || !doc.contains("rules") || !doc["rules"].is_array()) {
+			return {};
+		}
+		ojson rules = ojson::array();
+		for (auto rule : doc["rules"]) {
+			if (rule.is_object() && rule.contains("_set")) {
+				bool on = false;   // "_set" is a set key or a list of keys: the icon is on while any of them is on
+				if (rule["_set"].is_string()) {
+					on = a_isOn(rule["_set"].get<std::string>());
+				} else if (rule["_set"].is_array()) {
+					for (const auto& k : rule["_set"]) {
+						if (k.is_string() && a_isOn(k.get<std::string>())) {
+							on = true;
+						}
+					}
+				}
+				if (on && rule.contains("_icon") && rule["_icon"].is_object() && rule.contains("assign") && rule["assign"].is_object()) {
+					for (const auto& [k, v] : rule["_icon"].items()) {
+						rule["assign"][k] = v;
+					}
+				}
+				rule.erase("_set");
+				rule.erase("_icon");
+				if (rule.contains("assign") && rule["assign"].is_object() && rule["assign"].empty()) {
+					continue;
+				}
+			}
+			rules.push_back(std::move(rule));
+		}
+		doc["rules"] = std::move(rules);
+		return doc.dump(1) + "\n";
+	}
+
+	int SyncWheelIcons(const std::filesystem::path& a_root, const nlohmann::json& a_manifest, const std::function<bool(const std::string&)>& a_isOn,
+		std::vector<std::string>* a_changed, std::vector<std::string>* a_warnings)
+	{
+		namespace fs = std::filesystem;
+		if (!a_manifest.is_object() || !a_manifest.contains("sets") || !a_manifest["sets"].is_object() || !a_manifest.contains("custom_roots") || !a_manifest["custom_roots"].is_array() ||
+			!a_manifest.contains("stash") || !a_manifest["stash"].is_string()) {
+			Warn(a_warnings, "wheel icon manifest is incomplete");
+			return 0;
+		}
+		const fs::path stash = a_root / fs::path(a_manifest["stash"].get<std::string>());
+		int            moved = 0;
+		int            rootIndex = 0;
+		for (const auto& rootJson : a_manifest["custom_roots"]) {
+			const int index = rootIndex++;
+			if (!rootJson.is_string()) {
+				continue;
+			}
+			const fs::path live = a_root / fs::path(rootJson.get<std::string>());
+			std::error_code ec;
+			if (!fs::is_directory(live, ec)) {
+				continue;  // that mod is not installed
+			}
+			const fs::path stashDir = stash / std::to_string(index);
+			for (const auto& [key, names] : a_manifest["sets"].items()) {
+				if (!names.is_array()) {
+					continue;
+				}
+				bool on = false;  // a key like "food+ingredients": the files stay while any of its sets is on
+				for (std::size_t from = 0; from <= key.size();) {
+					auto to = key.find('+', from);
+					if (to == std::string::npos) {
+						to = key.size();
+					}
+					on = on || a_isOn(key.substr(from, to - from));
+					from = to + 1;
+				}
+				int n = 0;
+				for (const auto& nameJson : names) {
+					if (!nameJson.is_string()) {
+						continue;
+					}
+					const auto name = nameJson.get<std::string>();
+					const fs::path from = on ? stashDir / name : live / name;
+					const fs::path to = on ? live / name : stashDir / name;
+					if (!fs::exists(from, ec)) {
+						continue;
+					}
+					if (on && fs::exists(to, ec)) {  // the mod was installed again: the live file is the newer one
+						fs::remove(from, ec);
+						continue;
+					}
+					fs::create_directories(to.parent_path(), ec);
+					fs::remove(to, ec);
+					fs::rename(from, to, ec);
+					if (ec) {
+						ec.clear();
+						fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+						if (!ec) {
+							fs::remove(from, ec);
+						}
+					}
+					if (ec) {
+						Warn(a_warnings, "could not move " + from.string() + ": " + ec.message());
+						ec.clear();
+						continue;
+					}
+					++n;
+				}
+				if (n > 0) {
+					moved += n;
+					if (a_changed) {
+						a_changed->push_back("wheel icons '" + key + "' " + (on ? "restored" : "stashed") + ": " + std::to_string(n) + " files in " + live.generic_string());
+					}
+				}
+			}
+		}
+		return moved;
+	}
+
+	int SyncRuleSets(const std::filesystem::path& a_root, const nlohmann::json& a_manifest, const std::function<bool(const std::string&)>& a_isOn,
+		std::vector<std::string>* a_changed, std::vector<std::string>* a_warnings)
+	{
+		int written = 0;
+		if (!a_manifest.is_object() || !a_manifest.contains("sets") || !a_manifest["sets"].is_array()) {
+			Warn(a_warnings, "rule set manifest has no sets array");
+			return 0;
+		}
+		for (const auto& set : a_manifest["sets"]) {
+			if (!set.is_object() || !set.contains("key") || !set["key"].is_string() || !set.contains("files") || !set["files"].is_array()) {
+				continue;
+			}
+			const std::string key = set["key"].get<std::string>();
+			const bool        on = a_isOn(key);
+			for (const auto& f : set["files"]) {
+				if (!f.is_object() || !f.contains("live") || !f["live"].is_string() || !f.contains("master") || !f["master"].is_string()) {
+					continue;
+				}
+				const auto live = a_root / f["live"].get<std::string>();
+				std::string want;
+				if (on) {
+					bool       ok = false;
+					const auto m = a_root / f["master"].get<std::string>();
+					want = ReadFile(m, &ok);
+					if (!ok) {
+						Warn(a_warnings, "rule set master missing: " + m.string());
+						continue;
+					}
+				} else {
+					const bool png = f.value("kind", std::string("png")) == "png";
+					want = png ? "{\"version\":1,\"rules\":[]}\n" : "{\"rules\":[]}\n";
+				}
+				bool       ok = false;
+				const auto cur = ReadFile(live, &ok);
+				if (ok && cur == want) {
+					continue;
+				}
+				if (WriteFileInPlace(live, want)) {
+					++written;
+					if (a_changed) {
+						a_changed->push_back("rule set '" + key + "' " + (on ? "on" : "off") + ": " + live.generic_string());
+					}
+				} else {
+					Warn(a_warnings, "cannot write " + live.string());
+				}
+			}
+		}
+		if (a_manifest.contains("i4") && a_manifest["i4"].is_object() && a_manifest["i4"].contains("live") && a_manifest["i4"].contains("master")) {
+			const auto live = a_root / a_manifest["i4"]["live"].get<std::string>();
+			bool       ok = false;
+			const auto m = a_root / a_manifest["i4"]["master"].get<std::string>();
+			const auto master = ReadFile(m, &ok);
+			bool       built = false;
+			const auto want = ok ? BuildI4Rules(master, a_isOn, &built) : std::string();
+			if (!ok || !built) {
+				Warn(a_warnings, "Inventory Injector rule master missing or invalid: " + m.string());
+			} else {
+				bool       curOk = false;
+				const auto cur = ReadFile(live, &curOk);
+				if (!curOk || cur != want) {
+					if (WriteFileInPlace(live, want)) {
+						++written;
+						if (a_changed) {
+							a_changed->push_back("Inventory Injector rules rebuilt: " + live.generic_string());
+						}
+					} else {
+						Warn(a_warnings, "cannot write " + live.string());
+					}
+				}
+			}
+		}
+		return written;
+	}
+
 	std::string ReadFile(const std::filesystem::path& a_path, bool* a_ok)
 	{
 		std::ifstream f(a_path, std::ios::binary);

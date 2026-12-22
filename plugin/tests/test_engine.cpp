@@ -4,10 +4,10 @@
 #include <filesystem>
 #include <fstream>
 
-#include "daedra/Engine.h"
-#include "daedra/TypeClass.h"
+#include "dick_fx/Engine.h"
+#include "dick_fx/TypeClass.h"
 
-using namespace daedra;
+using namespace dick::fx;
 
 namespace
 {

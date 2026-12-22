@@ -1,12 +1,12 @@
 # Writing rules
 
 Rule files live in `Data/SKSE/Plugins/DICK/Effects/*.json`. Files load alphabetically (case-insensitive); files whose
-name starts with `_` are skipped. Comments (`//`, `/* */`) are allowed. Point your editor at `schema/daedra-rules.schema.json`
+name starts with `_` are skipped. Comments (`//`, `/* */`) are allowed. Point your editor at `schema/dick-effect-rules.schema.json`
 for validation and completion.
 
 ```json
 {
-  "$schema": "../../../../plugin/schema/daedra-rules.schema.json",
+  "$schema": "../../../../plugin/schema/dick-effect-rules.schema.json",
   "version": 1,
   "rules": [
     { "id": "my.rule", "priority": 0, "match": { ... }, "assign": { ... } }
@@ -107,7 +107,7 @@ Not available: the public API of the old standalone DAEDRA plugin was removed wh
 
 `"assign": { "iconFromWorn": true }` points the Active Effects row at the worn item that carries the effect (`ActiveEffect::source`),
 so any icon rule that applies to that item in PNGII (form, keywords, DICK's per-item icons) applies to the effect row too. The
-effect form stays available as `daedraFormId` on the row. A low-priority catch-all gives every gear effect its item's icon:
+effect form stays available as `dickFormId` on the row. A low-priority catch-all gives every gear effect its item's icon:
 
 ```json
 { "id": "any.gear", "priority": -10, "match": { "worn": {} }, "assign": { "iconFromWorn": true } }

@@ -1,13 +1,13 @@
 #pragma once
 
-#include "daedra/Facts.h"
+#include "dick_fx/Facts.h"
 
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
-namespace daedra
+namespace dick::fx
 {
 	enum class Severity
 	{

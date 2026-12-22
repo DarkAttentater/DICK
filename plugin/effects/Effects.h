@@ -4,14 +4,14 @@
 #include <atomic>
 #include <memory>
 
-#include "daedra/Engine.h"
-#include "daedra/TypeClass.h"
+#include "dick_fx/Engine.h"
+#include "dick_fx/TypeClass.h"
 #include "dick/EffectSettings.h"
 
 #include "RE/Skyrim.h"
 #include "SKSE/SKSE.h"
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	// Live values. Written by DICK's settings poll thread, read by the game thread (menu and input sinks): all atomic.
 	struct Config
@@ -57,6 +57,7 @@ namespace daedra::plugin
 	void ScheduleApply(int a_retries);
 	// Inventory menu: learn the icon label SkyUI / Inventory Injector gave each armor and weapon, for iconFromWorn.
 	void ScheduleLearnLabels(int a_retries);
+	void ScheduleLearnSpellLabels(int a_retries);  // developer dump of the Magic menu spell icon labels (flag file), see Apply.cpp
 	void ScheduleTotals(int a_retries);  // fills infoTotalValue / infoTotalWeight on item rows
 	void LoadLabelCache();
 	void DumpValue(const char* a_label, const RE::GFxValue& a_value, int a_maxDepth, int a_maxLines);

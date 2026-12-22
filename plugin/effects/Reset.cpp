@@ -11,7 +11,7 @@
 // "Reset to defaults" switches. A switch is an ordinary MCM toggle ([Reset] in the user ini); flipping it (either direction) asks
 // MCM Helper to set every setting listed for that page in Data/SKSE/Plugins/DICK/reset.json back to its default. The values are
 // written by MCM Helper itself (MCM_ConfigBase.SetModSetting*, the calls other mods' reset buttons use); DICK never writes the ini.
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	namespace
 	{
@@ -95,7 +95,7 @@ namespace daedra::plugin
 	// The FOMOD installer writes Data/SKSE/Plugins/DICK/install-defaults.json: the choices made in the installer (for example which survival
 	// columns to show) as MCM settings, plus a stamp. An existing settings file keeps its old values, so DICK sets them through MCM Helper
 	// (as the reset switches do), checks on the next settings read that they really are in place, and only then records the stamp in
-	// Data/SKSE/Plugins/DICK/cache/install-stamp.txt so this happens once per install and later changes made by hand are left alone.
+	// Data/SKSE/Plugins/DICK/cache/install-stamp.txt so this happens on the first install only: later installs and updates, and changes made by hand, are left alone.
 	void CheckInstallDefaults(const dick::Ini& a_settings)
 	{
 		constexpr auto kStampFile = "Data/SKSE/Plugins/DICK/cache/install-stamp.txt";
@@ -114,8 +114,8 @@ namespace daedra::plugin
 			const int stamp = doc["stamp"].get<int>();
 			bool      stampOk = false;
 			const auto saved = dick::ReadFile(kStampFile, &stampOk);
-			if (stampOk && std::atoi(saved.c_str()) == stamp) {
-				return;
+			if (stampOk) {
+				return;  // beta 43: the installer's choices apply on a first install only; an update or reinstall leaves every setting as it is (delete the stamp file to apply them again)
 			}
 			// Are the wanted values already what the settings say (a fresh install, or the apply below has taken effect)?
 			bool match = true;

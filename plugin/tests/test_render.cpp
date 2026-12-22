@@ -133,6 +133,85 @@ int main(int argc, char** argv)
 		CHECK(dick::SyncIcons(root / "nope", root / "base", &w) == 0); CHECK(!w.empty());
 		fs::remove_all(root);
 	}
+	// 13b. icon rule sets: on = master bytes, off = empty stub, in place, only when different
+	{
+		const auto root = fs::temp_directory_path() / "dick_test_rulesets"; fs::remove_all(root);
+		fs::create_directories(root / "live"); fs::create_directories(root / "master");
+		dick::WriteFileInPlace(root / "master/p.json", "{\"version\":1,\"rules\":[{\"a\":1}]}"); dick::WriteFileInPlace(root / "master/i.json", "{\"rules\":[{\"b\":2}]}");
+		dick::WriteFileInPlace(root / "live/p.json", dick::ReadFile(root / "master/p.json")); dick::WriteFileInPlace(root / "live/i.json", dick::ReadFile(root / "master/i.json"));
+		const auto man = nlohmann::json::parse(R"({"version":1,"sets":[{"key":"s1","files":[{"live":"live/p.json","master":"master/p.json","kind":"png"},{"live":"live/i.json","master":"master/i.json","kind":"i4"}]},{"key":"s2","files":[{"live":"live/none.json","master":"master/p.json","kind":"png"}]}]})");
+		std::vector<std::string> ch; w.clear();
+		auto allOn = [](const std::string&) { return true; };
+		auto s1Off = [](const std::string& k) { return k != "s1"; };
+		CHECK(dick::SyncRuleSets(root, man, allOn, &ch, &w) == 1);  // s2's live file did not exist: created from master (fresh install case)
+		ch.clear(); w.clear();
+		CHECK(dick::SyncRuleSets(root, man, allOn, &ch, &w) == 0); CHECK(ch.empty());  // already in sync
+		CHECK(dick::SyncRuleSets(root, man, s1Off, &ch, &w) == 2); CHECK(ch.size() == 2);
+		CHECK(dick::ReadFile(root / "live/p.json").find("\"rules\":[]") != std::string::npos && dick::ReadFile(root / "live/p.json").find("\"version\":1") != std::string::npos);
+		CHECK(dick::ReadFile(root / "live/i.json").find("\"rules\":[]") != std::string::npos && dick::ReadFile(root / "live/i.json").find("version") == std::string::npos);
+		CHECK(dick::SyncRuleSets(root, man, s1Off, &ch, &w) == 0);
+		CHECK(dick::SyncRuleSets(root, man, allOn, &ch, &w) == 2);
+		CHECK(dick::ReadFile(root / "live/p.json") == dick::ReadFile(root / "master/p.json"));
+		CHECK(dick::ReadFile(root / "live/i.json") == dick::ReadFile(root / "master/i.json"));
+		w.clear(); CHECK(dick::SyncRuleSets(root, nlohmann::json::object(), allOn, nullptr, &w) == 0); CHECK(!w.empty());
+		fs::remove_all(root);
+	}
+	// 13c. Inventory Injector rules are rebuilt into one file from the master
+	{
+		const std::string master = R"({"$schema":"x","rules":[
+			{"match":{"a":1},"assign":{"itemSort":3},"_set":"s1","_icon":{"iconLabel":"L1"}},
+			{"match":{"a":2},"assign":{},"_set":"s1","_icon":{"iconLabel":"L2"}},
+			{"match":{"a":3},"assign":{"iconLabel":"keep"}},
+			{"match":{"a":4},"assign":{"subTypeDisplay":"$x"},"_set":"s2","_icon":{"iconLabel":"L4","iconSource":"S"}},
+			{"match":{"a":5},"assign":{"x":1},"_set":["s1","s3"],"_icon":{"iconLabel":"L5"}}]})";
+		bool ok = false;
+		const auto on = dick::BuildI4Rules(master, [](const std::string&) { return true; }, &ok);
+		CHECK(ok); CHECK(on.find("L1") != std::string::npos); CHECK(on.find("L2") != std::string::npos); CHECK(on.find("_set") == std::string::npos); CHECK(on.find("_icon") == std::string::npos);
+		const auto off1 = dick::BuildI4Rules(master, [](const std::string& k) { return k != "s1"; }, &ok);
+		CHECK(off1.find("L1") == std::string::npos); CHECK(off1.find("itemSort") != std::string::npos);  // data stays, icon goes
+		CHECK(off1.find("L2") == std::string::npos); CHECK(off1.find(R"("a": 2)") == std::string::npos);  // rule with nothing left is dropped
+		CHECK(off1.find("keep") != std::string::npos); CHECK(off1.find("L4") != std::string::npos);
+		CHECK(off1.find("L5") != std::string::npos);  // a rule in two sets keeps its icon while one of them is on
+		const auto only2 = dick::BuildI4Rules(master, [](const std::string& k) { return k == "s2"; }, &ok);
+		CHECK(only2.find("L5") == std::string::npos); CHECK(only2.find("L4") != std::string::npos);
+		const auto alloff = dick::BuildI4Rules(master, [](const std::string&) { return false; }, &ok);
+		CHECK(alloff.find("iconLabel\": \"keep") != std::string::npos); CHECK(alloff.find("L4") == std::string::npos); CHECK(alloff.find("subTypeDisplay") != std::string::npos);
+		dick::BuildI4Rules("not json", [](const std::string&) { return true; }, &ok); CHECK(!ok);
+		const auto root = fs::temp_directory_path() / "dick_test_i4"; fs::remove_all(root); fs::create_directories(root);
+		dick::WriteFileInPlace(root / "m.json", master); dick::WriteFileInPlace(root / "live.json", "old");
+		const auto man = nlohmann::json::parse(R"({"sets":[],"i4":{"live":"live.json","master":"m.json"}})");
+		std::vector<std::string> ch, w2;
+		CHECK(dick::SyncRuleSets(root, man, [](const std::string&) { return true; }, &ch, &w2) == 1); CHECK(dick::ReadFile(root / "live.json") == on);
+		CHECK(dick::SyncRuleSets(root, man, [](const std::string&) { return true; }, &ch, &w2) == 0);
+		CHECK(dick::SyncRuleSets(root, man, [](const std::string& k) { return k != "s1"; }, &ch, &w2) == 1); CHECK(dick::ReadFile(root / "live.json") == off1);
+		fs::remove_all(root);
+	}
+	// 13d. Wheeler / Orbit icon files are moved into a stash and back
+	{
+		const auto root = fs::temp_directory_path() / "dick_test_wheel"; fs::remove_all(root);
+		fs::create_directories(root / "w/icons_custom"); fs::create_directories(root / "o/icons_custom");
+		for (const char* n : {"a.svg", "b.svg", "c.svg"}) { dick::WriteFileInPlace(root / "w/icons_custom" / n, n); dick::WriteFileInPlace(root / "o/icons_custom" / n, n); }
+		const auto man = nlohmann::json::parse(R"({"stash":"stash","custom_roots":["w/icons_custom","o/icons_custom","missing/icons_custom"],"sets":{"s1":["a.svg","b.svg","nofile.svg"],"s2":["c.svg"]}})");
+		std::vector<std::string> ch, w;
+		auto allOn = [](const std::string&) { return true; };
+		auto s1Off = [](const std::string& k) { return k != "s1"; };
+		CHECK(dick::SyncWheelIcons(root, man, allOn, &ch, &w) == 0); CHECK(w.empty());
+		CHECK(dick::SyncWheelIcons(root, man, s1Off, &ch, &w) == 4);   // a and b, in both mods
+		CHECK(!fs::exists(root / "w/icons_custom/a.svg")); CHECK(fs::exists(root / "w/icons_custom/c.svg")); CHECK(fs::exists(root / "stash/1/b.svg"));
+		CHECK(dick::SyncWheelIcons(root, man, s1Off, &ch, &w) == 0);   // nothing left to move
+		dick::WriteFileInPlace(root / "o/icons_custom/b.svg", "newer");   // the mod was installed again while the set is off
+		CHECK(dick::SyncWheelIcons(root, man, allOn, &ch, &w) == 3);
+		CHECK(dick::ReadFile(root / "w/icons_custom/a.svg") == "a.svg"); CHECK(dick::ReadFile(root / "o/icons_custom/b.svg") == "newer"); CHECK(!fs::exists(root / "stash/1/b.svg"));
+		CHECK(dick::SyncWheelIcons(root, nlohmann::json::object(), allOn, nullptr, &w) == 0); CHECK(!w.empty());
+		{   // beta 36: a key "s1+s2" is on while either set is on
+			const auto m2 = nlohmann::json::parse(R"({"stash":"stash","custom_roots":["w/icons_custom"],"sets":{"s1+s2":["a.svg"]}})");
+			auto bothOff = [](const std::string& k) { return k != "s1" && k != "s2"; };
+			auto s2On = [](const std::string& k) { return k == "s2"; };
+			CHECK(dick::SyncWheelIcons(root, m2, bothOff, nullptr, &w) == 1); CHECK(!fs::exists(root / "w/icons_custom/a.svg"));
+			CHECK(dick::SyncWheelIcons(root, m2, s2On, nullptr, &w) == 1); CHECK(fs::exists(root / "w/icons_custom/a.svg"));
+		}
+		fs::remove_all(root);
+	}
 	// 14. Active Effects settings: defaults equal the shipped DAEDRA.ini, MCM ini overlays, bad values fall back
 	{
 		const dick::EffectSettings d;
@@ -158,7 +237,7 @@ int main(int argc, char** argv)
 	// 16. custom order (Order = last preset): default levels reproduce preset 0 exactly (all three tabs)
 	{
 		w.clear();
-		auto out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "5"}, {"sort/upotionsort", "4"}, {"sort/uarmorsort", "2"} }), &w);
+		auto out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "6"}, {"sort/upotionsort", "5"}, {"sort/uarmorsort", "3"} }), &w);
 		CHECK(out == base); CHECK(w.empty());
 		// 16b. every sort group: Custom with default levels reproduces preset 0; every group has its own column, none is shared
 		{
@@ -172,7 +251,7 @@ int main(int argc, char** argv)
 			w.clear(); CHECK(dick::RenderConfig(base, prof, allCustom, &w) == base); CHECK(w.empty());
 		}
 		// 17. weapon levels: Name Z-A first, then Weight low-high; duplicate and None levels are harmless; prefix and names stay
-		out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "5"}, {"sort/uweaponlevel1", "4"}, {"sort/uweaponlevel2", "24"}, {"sort/uweaponlevel3", "0"}, {"sort/uweaponlevel4", "4"}, {"sort/uweaponlevel5", "0"} }), &w);
+		out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "6"}, {"sort/uweaponlevel1", "4"}, {"sort/uweaponlevel2", "24"}, {"sort/uweaponlevel3", "0"}, {"sort/uweaponlevel4", "4"}, {"sort/uweaponlevel5", "0"} }), &w);
 		auto a = Find(out, "columns.weaponIconColumn.state1.sortAttributes"), o = Find(out, "columns.weaponIconColumn.state1.sortOptions");
 		EQ(a, "columns.weaponIconColumn.state1.sortAttributes = <'timeRemaining', 'effectIsDetrimental', 'magicSchool', 'cardName', 'text', 'infoWeight'>");
 		CHECK(Count(a, "'") / 2 == Count(o, "{"));
@@ -180,14 +259,20 @@ int main(int argc, char** argv)
 		CHECK(Find(out, "columns.weaponIconColumn.state2.sortAttributes").substr(std::string("columns.weaponIconColumn.state2.sortAttributes").size()) == a.substr(std::string("columns.weaponIconColumn.state1.sortAttributes").size()));  // second click: same rules, reversed
 		CHECK(Find(out, "columns.armorIconColumn.state1.sortAttributes") == Find(base, "columns.armorIconColumn.state1.sortAttributes"));
 		// 18. all levels None: only prefix and the name tie-breakers remain
-		out = dick::RenderConfig(base, prof, with({ {"sort/upotionsort", "4"}, {"sort/upotionlevel1", "0"}, {"sort/upotionlevel2", "0"}, {"sort/upotionlevel3", "0"}, {"sort/upotionlevel4", "0"} }), &w);
+		out = dick::RenderConfig(base, prof, with({ {"sort/upotionsort", "5"}, {"sort/upotionlevel1", "0"}, {"sort/upotionlevel2", "0"}, {"sort/upotionlevel3", "0"}, {"sort/upotionlevel4", "0"} }), &w);
 		EQ(Find(out, "columns.potionIconColumn.state1.sortAttributes"), "columns.potionIconColumn.state1.sortAttributes = <'timeRemaining', 'effectIsDetrimental', 'magicSchool', 'cardName', 'text'>");
 		// 19. out-of-range level = None; per-tab equipped first puts isEquipped first (also with Custom); other tabs unaffected
-		out = dick::RenderConfig(base, prof, with({ {"sort/uarmorsort", "2"}, {"sort/uarmorlevel1", "99"}, {"sort/uarmorlevel2", "-3"}, {"sort/barmorequippedfirst", "1"} }), &w);
+		out = dick::RenderConfig(base, prof, with({ {"sort/uarmorsort", "3"}, {"sort/uarmorlevel1", "99"}, {"sort/uarmorlevel2", "-3"}, {"sort/barmorequippedfirst", "1"} }), &w);
 		EQ(Find(out, "columns.armorIconColumn.state1.sortAttributes"), "columns.armorIconColumn.state1.sortAttributes = <'isEquipped', 'timeRemaining', 'effectIsDetrimental', 'magicSchool', 'cardName', 'text'>");
 		CHECK(Find(out, "columns.weaponIconColumn.state1.sortAttributes") == Find(base, "columns.weaponIconColumn.state1.sortAttributes"));
 		// 20. one past Custom is out of range: warning, default
-		w.clear(); out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "6"} }), &w); CHECK(out == base); CHECK(w.size() == 1);
+		w.clear(); out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "7"} }), &w); CHECK(out == base); CHECK(w.size() == 1);
+		// 20b. 1.0.0: the "SkyUI Default" preset (one before Custom) is SkyUI's own order, by name A to Z; the second click reverses it
+		w.clear(); out = dick::RenderConfig(base, prof, with({ {"sort/uweaponsort", "5"}, {"sort/uarmorsort", "2"} }), &w); CHECK(w.empty());
+		EQ(Find(out, "columns.weaponIconColumn.state1.sortAttributes"), "columns.weaponIconColumn.state1.sortAttributes = <'text'>");
+		CHECK(Find(out, "columns.weaponIconColumn.state1.sortOptions").find("{ASCENDING | CASEINSENSITIVE}") != std::string::npos);
+		CHECK(Find(out, "columns.weaponIconColumn.state2.sortOptions").find("{DESCENDING | CASEINSENSITIVE}") != std::string::npos);
+		EQ(Find(out, "columns.armorIconColumn.state1.sortAttributes"), "columns.armorIconColumn.state1.sortAttributes = <'text'>");
 		// 21. extra columns: all off = base (not in the gear menu); turning every extra on only edits view column lists, each gains its extras
 		int extras = (int)prof["hidden"].size(); dick::Ini all = defaults;
 		for (const auto& h : prof["hidden"]) { CHECK(h["default"].get<int>() == ((h["column"].get<std::string>() == "effectTypeColumn" || h["column"].get<std::string>() == "enchantEffectColumn" || h["column"].get<std::string>() == "enchantSoulColumn") ? 1 : 0)); auto k = h["setting"].get<std::string>(); for (auto& c : k) c = (char)std::tolower((unsigned char)c); all.values[k] = "1"; }

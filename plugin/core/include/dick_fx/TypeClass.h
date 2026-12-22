@@ -7,9 +7,9 @@
 #include <string_view>
 #include <vector>
 
-#include "daedra/Facts.h"
+#include "dick_fx/Facts.h"
 
-namespace daedra
+namespace dick::fx
 {
 	// One "if the source looks like this, call it that" entry for abilities and spells (not for potions, enchantments and so on).
 	// All text is compared case-insensitively. A rule matches when every condition it has is true; empty conditions are ignored.

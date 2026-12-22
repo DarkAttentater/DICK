@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
-set(DICK_VERSION "0.12.1")  # numeric part, keep in sync with SKSEPluginInfo in src/main.cpp and vcpkg.json
-set(DICK_VERSION_LABEL "0.12.1")  # shown in the log and HUD; betas carry a -betaN suffix
+set(DICK_VERSION "1.0.0")  # numeric part, keep in sync with SKSEPluginInfo in src/main.cpp and vcpkg.json
+set(DICK_VERSION_LABEL "1.0.0")  # shown in the log and HUD; betas carry a -betaN suffix
 project(DICKSort VERSION ${DICK_VERSION} LANGUAGES CXX)
 
 option(DICK_BUILD_PLUGIN "Build the SKSE plugin (needs CommonLibSSE-NG)" ON)
@@ -22,22 +22,22 @@ if(MSVC)
 endif()
 
 # Effect-source rule engine (formerly the separate DAEDRA plugin; no game types).
-add_library(daedra_core STATIC core/src/Facts.cpp core/src/Rules.cpp core/src/Engine.cpp core/src/TypeClass.cpp)
-target_include_directories(daedra_core PUBLIC core/include)
-target_link_libraries(daedra_core PUBLIC nlohmann_json::nlohmann_json)
+add_library(dick_fx_core STATIC core/src/Facts.cpp core/src/Rules.cpp core/src/Engine.cpp core/src/TypeClass.cpp)
+target_include_directories(dick_fx_core PUBLIC core/include)
+target_link_libraries(dick_fx_core PUBLIC nlohmann_json::nlohmann_json)
 if(MSVC)
-	target_compile_options(daedra_core PRIVATE /W4 /permissive- /utf-8)
+	target_compile_options(dick_fx_core PRIVATE /W4 /permissive- /utf-8)
 endif()
 
 if(DICK_BUILD_TESTS)
 	enable_testing()
 	find_package(doctest CONFIG REQUIRED)
-	add_executable(daedra_tests tests/test_engine.cpp)
-	target_link_libraries(daedra_tests PRIVATE daedra_core doctest::doctest)
+	add_executable(dick_fx_tests tests/test_engine.cpp)
+	target_link_libraries(dick_fx_tests PRIVATE dick_fx_core doctest::doctest)
 	if(MSVC)
-		target_compile_options(daedra_tests PRIVATE /W4 /permissive- /utf-8)
+		target_compile_options(dick_fx_tests PRIVATE /W4 /permissive- /utf-8)
 	endif()
-	add_test(NAME daedra_tests COMMAND daedra_tests)
+	add_test(NAME dick_fx_tests COMMAND dick_fx_tests)
 	add_executable(dick_tests tests/test_render.cpp)
 	target_link_libraries(dick_tests PRIVATE dick_core)
 	if(MSVC)
@@ -62,7 +62,7 @@ if(DICK_BUILD_PLUGIN)
 		effects/Apply.cpp
 		effects/Reset.cpp)
 	target_link_libraries(DICK PUBLIC CommonLibSSE::CommonLibSSE)
-	target_link_libraries(DICK PRIVATE dick_core daedra_core)
+	target_link_libraries(DICK PRIVATE dick_core dick_fx_core)
 	target_compile_definitions(DICK PRIVATE __CMAKE_COMMONLIBSSE_PLUGIN=1 NOMINMAX WIN32_LEAN_AND_MEAN DICK_VERSION_STR="${DICK_VERSION_LABEL}")
 	target_include_directories(DICK PRIVATE src effects)
 	if(MSVC)

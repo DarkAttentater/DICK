@@ -3,9 +3,9 @@
 #include <memory>
 #include <mutex>
 
-#include "daedra/TypeClass.h"
+#include "dick_fx/TypeClass.h"
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	namespace
 	{

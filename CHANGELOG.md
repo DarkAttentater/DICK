@@ -4,6 +4,315 @@ Versioning: MAJOR.MINOR.PATCH. 0.9.x = test builds before the first public relea
 and its own zip in `releases\` (older zips are kept for rollback; on 2026-11-09 the 0.9.3 to 0.9.12 zips were moved to `releases\_archive` and the numbering restarted at 0.9.3). 1.0.0 is the first build that passes the in-game checklist with
 AIT, THICC and BOOBIES removed and the borrowed icons replaced. Add one entry per build, newest first.
 
+## 1.0.0
+
+The first full release. The changes since 0.12.1 are listed here in short; the test builds (1.0.0-beta1 to beta43) below have every detail.
+
+- New: icon sets you can switch off. DICK menu, Icons page, section "Icon Sets": 12 switches (Weapons, Armor, Potions, Books and scrolls, Food, Ingredients, Keys gems and treasure, Materials and creature parts, Tools household and instruments, Spells, Shouts and powers, Active Effects). Every switch decides exactly the items it covers; off means the items show SkyUI's icons (or another icon pack's). Restart the game after changing a switch.
+- New: "SkyUI Default" sort preset on every Sorting page (SkyUI's own order, by name A to Z).
+- New: DICK icons for the Wheeler, Wheeler Refined and Orbit Menu NG quick access menus through Keyword Item Distributor (DICK_KID.ini, one icon keyword per item, mod items included). The installer asks for your KID version (KID 5 or newer is the default and installs into Data\KeywordItemDistributor; older KID uses the Data folder) and recommends powerofthree's Config Updater. The wheel icons are all on or all off (the installer option), with possible granular support later.
+- New: the installer's Columns page has two separate sections: the survival mods boxes (as before) and DICK column presets (All DICK columns disabled, Dark's Choice, All DICK columns enabled). Installer choices apply on a first install only: updating or reinstalling DICK never changes your settings.
+- Changed: Object Categorization Framework 6.1.0 renamed some keywords DICK's rules match (masks, masked hoods, tails, backpacks, belts, torcs and more); 18 names are updated.
+- Known limits: the Skyrim 1.5.97 DLL is built but could not be tested.
+
+Also in 1.0.0:
+
+- New optional icon sets for the Wheeler, Wheeler Refined and Orbit Menu NG radial menus (keyword and form ID icons for weapons, armor, potions, food, ingredients, books, scrolls, misc and more, plus default category icons). They are separate optional files, DICK still ships only its own icons.
+- New Magic Resist potion icon (potion_magicresist) with its rules.
+- M.I.N.T. coins: the Dram (and the main Gibber) had no coin keyword from OCF, so Recent Loot showed the generic cube while the inventory was right. They now get the gold coin icon through explicit form rules (also for Wheeler and Orbit).
+- Thirty icons that were plain white now have colours (up to four per icon): magic, school, power and effect icons, the Daedric and divine symbols, the galaxy swirl with its pale yellow sparkles, the waterskin and hammers (separate metal and wood parts), the hands of the unarmed powers (skin colour, fire, frost and shock), the grey wolf, the burial and harvest icons. A few stay white on purpose: the shout, Thu'um, frost-white magic and the command followers icon.
+- Gemstones and soul gem fragments are now told apart: gemstones (and the Torpor ingredients) use a diamond icon, the Soul Gem Shard and the OCF soul gem pieces keep the amethyst icon under the new label misc_soulgemshard.
+- The splash image on the DICK menu page no longer carries a version number.
+- New icons: the Flawed Varla Stone (Creation Club Curios, ccBGSSSE037-Curios.esl 801), a reusable soul gem, has its own empty, partial and full icons (soulgem_varlaempty, soulgem_varlapartial, soulgem_varlafull), drawn from the item's model: a white crystal in its bronze Ayleid cage. Partial and full add a thick purple magic outline (half and all the way round) and sparkles, so the soul level is clear at small sizes. Also in Recent Loot and the Wheeler / Orbit icon sets.
+- Enchantment tab icons for own fire, frost and shock damage, soul trap, banish and fear are not part of 1.0.0; they move to a later build.
+
+## 1.0.0-beta43 (test build)
+
+- New: The installer's Columns page now has two separate sections: the Survival mods boxes (as before) and the new DICK columns presets: All DICK columns disabled, Dark's Choice (pre-selected) or All DICK columns enabled. It sets the 22 columns that are not survival columns (weapon, armor, magic, enchanting, crafting, totals and so on). The survival columns (Creation Club Survival Mode, Frostfall, SunHelm) are still set only by the Survival mods boxes. Dark's Choice: Total Value, Total Weight, Damage, Speed, Reach, Stagger, Base Armor, Magic Delivery, Cast Type, Effect Type, Enchantment Effect, Soul size, Enchant Damage, Enchant Armor, Craft Ingredient and Alchemy Known on; Armor Slots, Green Pact, Casts, Effect, Mod and Shout Cooldown off. Every column can still be changed in the DICK menu afterwards.
+- Changed: the installer's choices (Survival columns and Columns) now apply on a first install only. Before, DICK applied them again on every new version or different choice, which reset columns you had changed. Now updating or reinstalling never changes your settings. DICK knows it is a first install when `Data\SKSE\Plugins\DICK\cache\install-stamp.txt` does not exist; delete that file to apply the installer's choices again. The default `settings.ini` the installer ships is now the same plain file for every choice, so a column you never changed cannot flip on an update. Both sections say that the choices apply on a first install only.
+
+## 1.0.0-beta42 (test build)
+
+- Fixed: with Food off and Potions on, Venison Stew and other stews still drew DICK's bowl, because the PNG Icon Injector rules for Potion items with the bowl or stew keywords were counted under both Food and Potions. They now follow the Food switch only. Honey pots, and food-like items that sit in the Potions tab (Sleeping Tree Sap, generic drinks), still follow either switch. No change when all sets are on.
+
+## 1.0.0-beta41 (test build)
+
+- Fixed: with Food off, stews and Skooma (and honey pots, wine and beer) still showed DICK icons when Potions, Ingredients or Household were on. Their icon label is also drawn by those sets, so it kept drawing. Every rule now gets a label of its own for its set (242 icon rules copied under their own label, 238 own-set labels), and rules that cover several sets get one drawn only in those sets. No change when all sets are on.
+
+## 1.0.0-beta40 (test build)
+
+- Fixed: Object Categorization Framework 6.1.0 renamed or moved keywords that DICK's rules match. 18 names with a clear equivalent are updated in the Inventory Injector rules (and so in the Wheeler / Orbit keyword file): face masks and masked hoods (OCF_HeadTypeMask_Eyes / _Full / _Mouth, OCF_HeadTypeHoodMasked), tails (OCF_BodyTypeTail_Armor / _Real), torcs and cuisses (OCF_BodyTypeTorc, OCF_BodyTypeCuisses), bags and belts (OCF_AccessoryBag_*, OCF_AccessoryBeltBook), Savior's Hide, the Ysgramor shield and OCF_WeapUnarmed. 100 other names that OCF 6.1.0 no longer has (several artifact replicas, spell effect classes) are left alone; they never matched anything.
+
+## 1.0.0-beta39 (test build)
+
+- Fixed: an icon name shared by items of two categories drew DICK's icon for both while either category was on (Scrolls tab showed DICK scrolls with Books off because Household scrolls use the same name; the stew bowl stayed on Food items with Food off). A rule whose icon name is drawn by another category now gets its own name for its category, so every switch changes only its own items. 231 icon rules were copied for this.
+- Changed: the Wheeler / Wheeler Refined / Orbit Menu NG icons are all on or all off (the FOMOD option); the DICK menu icon sets no longer move wheel icon files, and an installed wheel.json now has an empty list that also gives back files older betas stashed. Per-category switches for the wheel mods may come later.
+- New: the FOMOD asks for the Keyword Item Distributor version: "KID 5.0 or newer" (default, installs DICK_KID.ini into Data\KeywordItemDistributor) or "KID older than 5.0" (Data). It recommends powerofthree's Config Updater to move other _KID.ini files.
+
+## 1.0.0-beta38 (test build)
+
+- Fixed: Keyword Item Distributor 5 only loads configs from Data\KeywordItemDistributor, so DICK_KID.ini (the wheel icon keywords) was ignored. The FOMOD now installs it there and says KID 5 or newer is needed. No other changes from beta37.
+
+## 1.0.0-beta37 (test build)
+
+- Beta 36 fixed the blank slots in the inventory lists but moved Inventory Injector rules to the set of their label, so an item no longer followed its own set (an Ingredient with a mushroom icon followed Food). Reversed: Inventory Injector rules stay in the set of their item type, and the PNG Icon Injector rules that draw a label also join the set of every Inventory Injector rule that uses it (237 rule copies), so an icon is drawn while any set that labels with it is on and the label never outlives its icon. All-on result unchanged.
+- Wheel and Orbit icon files shared by the Ingredients, Food, Potions and Materials sets (the mushrooms, Bleeding Crown and others, which went blank in Orbit with Food off) now stay while any of those sets is on (manifest keys like "food+ingredients"). Other sets keep one set per file, so a switch still clears its wheel page.
+- New unit test for the combined keys.
+
+## 1.0.0-beta36 (test build)
+
+- Fixed blank icon slots when a set is switched off. An Inventory Injector rule only puts a label on the item and the PNG Icon Injector rule for that label draws the icon; when the two were in different sets (Green Apple, Carrot, Potato and Tomato with Food off, and about 240 other label/icon pairs across all categories) the label stayed and nothing drew it. Each Inventory Injector rule now belongs to the set(s) that draw its label (331 rules moved), so the item falls back to the SkyUI or other pack icon. All-on result unchanged.
+- Rules for single named foods are Food only (they were Food and Potions).
+
+## 1.0.0-beta36 (test build)
+
+- Fixed blank icon slots when a set is switched off. An Inventory Injector rule only puts a label on the item and the PNG Icon Injector rule for that label draws the icon; when the two were in different sets (Green Apple, Carrot, Potato and Tomato with Food off, and about 240 other label/icon pairs across all categories) the label stayed and nothing drew it. Each Inventory Injector rule now belongs to the set(s) that draw its label (331 rules moved), so the item falls back to the SkyUI or other pack icon. All-on result unchanged.
+- Rules for single named foods are Food only (they were Food and Potions).
+
+## 1.0.0-beta35 (test build)
+
+- The Orbit Menu NG and Wheeler icons now follow the same switches. DICK sorts its 4,006 wheel icon files (KWD_ keyword icons and FID_ one-item icons) into the 12 sets; when a set is off the plugin moves that set's files out of the mods' icons_custom folders into SKSE/Plugins/DICK/rulesets/wheel_stash and moves them back when it is on again (a mod installed again while a set is off keeps the newer file). The wheel then shows its own default icons for those items. Applies at the next game start, like the other switches. The 60 default category icons of Wheeler overwrite Wheeler's own files and stay on.
+- DICK.log lists "wheel icons 'x' stashed/restored: N files" for every switch change.
+- New unit test for the file moves. Includes beta 34 (Skooma, apples and Sleeping Tree Sap) and beta 33 (Spells and powers / Shouts).
+
+## 1.0.0-beta34 (test build)
+
+- Items that look like food but sit in the Potions tab (the Sleeping Tree Sap in a bottle, for one) are now covered by both the Potions and the Food switch: they keep their DICK icon while either one is on and lose it only when both are off. The same rules for fruit, sandwiches and other food keywords that PNG Icon Injector applied to Potion items (the red apple icon on the Green Apple and Red Apple) now belong to Food only, so Food off removes them.
+- Skooma: the Food-tab drink and the Potions-tab bottle now follow their own tab's switch (the Inventory Injector rule is split by item sub type), so Skooma loses its DICK icon with Food off.
+- The Inventory Injector rebuild accepts a rule that belongs to more than one set (new unit test).
+- Includes beta 33: "Spells and powers" is one switch and "Shouts" its own (setting bSet_shouts replaces bSet_powers).
+
+## 1.0.0-beta33 (test build)
+
+- Sets regrouped as suggested by the beta 32 test: "Spells and powers" is one switch (the Magic menu lists powers with the spells, and many powers use spell rules), "Shouts" is its own switch. Setting key IconSets/bSet_powers is replaced by bSet_shouts (default on).
+- Beta 32 results kept: potions, shouts, weapons, armor and Active Effects switch correctly. The Sleeping Tree Sap shows DICK's wine icon with Potions off because DICK files it under Food (it is a drink); it follows the Food switch.
+- Orbit and Wheeler icons are still not part of the switches.
+
+## 1.0.0-beta32 (test build)
+
+- Switching an icon set off now also switches off the PNG Icon Injector rules that did not belong to a set before: the SkyUI and Inventory Injector label files (00_SkyUI-Labels, 01_I4-Labels, 02_SkyUI-Extra-Labels, 02b_SkyUI-Lockpick) and the DICK label files (25_ item labels, 38_ weapon labels, 20a_/22_ effect labels, 31_ to 34_, 40_ to 43_, 42_ and others). Beta 31 left them always on, so SkyUI's own labels (default_weapon, armor_body, default_effect ...) still drew DICK's icons with a set off. With a set off, the Inventory Injector and PNG Icon Injector now leave its items alone, and SkyUI or the other icon packs draw them.
+- Files that other packages also ship (00_, 01_, 02_) stay in the folder as empty files so the other copy does not deploy over them. Put DICK below SkyUI-Labels and PNG Icon Injector in the mod manager if their files conflict.
+- Spells, powers and effects rules are sorted by their icon label, so Shouts and powers no longer depend on the Spells switch.
+- The quick access wheel icons (Orbit Menu NG, Wheeler) come from separate KID and icon files and are not part of the switches yet.
+
+## 1.0.0-beta31 (test build)
+
+- New splash: the DICK title is as wide as the subtitle, with 13 colourful icons (greatsword, Auriel's shield, potion, scroll, carrot, eyeball, spell tome, gem, treasure chest, Welkynd stone, Dwemer cube, bone, Varla stone) above the column strip. Used on the DICK menu page, the FOMOD first page ("Skyrim version") and the Nexus header and thumbnail.
+- No plugin or rule changes since beta 30.
+
+## 1.0.0-beta30 (test build)
+
+- Icon sets: the PNG Icon Injector rule files are now split so the order in which rules are applied stays exactly what it was before the sets existed (the PNG Icon Injector settles equal-priority rules by file name, then rule order). A file that belongs to one set keeps its name (21_, 26_, 28_, 30_, 04_, 05_, 12_ and others); a mixed file keeps its always-on rules and gets one `<name>__<set>.json` file per set. beta 28 and 29 put the moved rules into new `50_DICK_<set>.json` files, which changed that order. `04_Kittytail.json`, `05_Spells.json` and `12_Dareni.json` are shipped again (they replace the PNG Icon Injector's own copies, as before). A new build step (tools/check_icon_rulesets_100.py) compares the winning icon of every form, label and other rule before and after the split: 0 differences.
+- Shouts: I4 Shout Icons Overhaul (and any pack that labels shouts by form ID) replaced the label DICK's shout icon hangs on, so all shouts showed the other pack's icons even with the Shouts and powers set on. DICK now labels every known shout itself (one Inventory Injector rule, 149 shouts, read after the other packs). With Shouts and powers off, the rule is removed and the other pack's shout icons show.
+- Icons page: the Icon Sets are now split into Inventory Icons (weapons, armor, potions, books, food, ingredients, keys/gems/treasure, materials, tools/household) and Magic Icons (spells, shouts and powers). The help texts say the switch changes immediately and only the new setting takes effect at the next game start.
+- Plugin label 1.0.0-beta30.
+
+## 1.0.0-beta29 (test build)
+
+- Fix for beta 28: with all icon sets on, many items showed other packs' icons (B.O.O.B.I.E.S, I4 Shout Icons Overhaul) instead of DICK's. Cause: Inventory Injector only reads `<plugin name>.json` for each loaded plugin (DICK.json for DICK.esp), so the new `DICK_Icons_<set>.json` files were never read and DICK's icon labels were missing. DICK.json is one file again; the plugin rebuilds it from a master (`SKSE/Plugins/DICK/rulesets/i4_rules.json`) when a set is switched, and with every set on it is the same as before beta 28. The old `DICK_Icons_*.json` files are gone from the package (delete them if they are left in your Data folder).
+- Icons page: the Icon Sets section is split in two (Inventory, Misc and Magic) so the two panels of the page are about the same length.
+- Plugin label 1.0.0-beta29.
+
+## 1.0.0-beta28 (test build)
+
+- New: icon sets you can switch off in the game. DICK menu, Icons page, section "Icon Sets": 11 switches (Weapons, Armor, Potions, Books and scrolls, Food, Ingredients, Keys gems and treasure, Materials and creature parts, Tools household and instruments, Spells, Shouts and powers). All are on by default, so a fresh install looks exactly like before. Off means the items show the SkyUI icons (or another icon pack's). Restart the game after changing a switch.
+- The Active Effects switch is now a complete off: with it off, DICK changes nothing in the Active Effects list and its icon rules for that list are switched off too, so the rows look as they do without DICK. This replaces the old behaviour where the plugin renamed four rule files.
+- How it works: DICK's icon rules are now split by item type into separate files (`DICK_Icons_<set>.json` for Inventory Injector, `50_DICK_<set>.json` for PNG Icon Injector). Every file has a master copy in `SKSE/Plugins/DICK/rulesets/`; the plugin copies the master over the live file (on) or an empty rule list (off), in place, and logs one line per switched file. Rules that carry sort data stay in DICK.json.
+- Plugin label 1.0.0-beta28.
+
+## 1.0.0-beta27 (test build)
+
+- Internal clean-up, nothing changes in the game: the last code names from the former DAEDRA plugin are now DICK names (namespace `dick::fx`, test and library targets `dick_fx_*`, rule schema `dick-effect-rules.schema.json`, internal row members `dickFormId` / `dickFormType`). Both DLLs and all unit tests were rebuilt and pass.
+- The installer's Creation Club Survival Mode option now has its thumbnail too.
+- Plugin label 1.0.0-beta27.
+
+## 1.0.0-beta26 (test build)
+
+- Magic menu powers: the plain power icon rule in 24_Dark-Magic-Icons.json kept winning over the new rules whatever their priority (PNGII's match log), so the forms that now have their own icon (18 mod powers such as Pray, Tweak Commands, Tweak Make Follower and the Configure powers) are removed from that rule's list.
+- Nirn Necessities - SMP Accessories: the Loose Neck Gaiter (three variants) no longer shows the heavy chest armor icon; it gets the cloth scarf icon in the inventory, Recent Loot and the Wheeler / Orbit sets.
+- Installer: thumbnail images for the options (Frostfall, SunHelm, Wheeler / Wheeler Refined as one split image, Orbit Menu NG, Creation Club Survival Mode).
+- Plugin label 1.0.0-beta26.
+
+## 1.0.0-beta25 (test build)
+
+- Magic menu powers: the beta 22-24 rules still lost to DICK's generic power icon rule (PNGII's log showed it matching Pray, Tweak Commands, Tweak Make Follower, both Configure powers and Breezehome first). The spell and power rules now run at priority 55.
+- Plugin label 1.0.0-beta25.
+
+## 1.0.0-beta24 (test build)
+
+- Powers with "config", "configure" or "configuration" in their name get the gear icon (Magic menu and Orbit). The icon rules match forms, not names, so the installed plugins are scanned when DICK is built; the two in your setup are Configure Auxiliary Armors and Configure Wildcat. A power from a mod that was not installed at build time is not covered.
+- Plugin label 1.0.0-beta24.
+
+## 1.0.0-beta23 (test build)
+
+- Tweak Make Follower (Amazing Follower Tweaks) uses the speech bubble like Tweak Commands; the Configure powers of Hothtrooper44's Armor Compilation and Wildcat use the gear icon. Magic menu and Orbit.
+- Plugin label 1.0.0-beta23.
+
+## 1.0.0-beta22 (test build)
+
+- Magic menu: the beta 21 spell and power rules had no effect (SkyUI's label rules and the generic power icon rule won). They now run at priority 45 and replace the plain power icon, so Pray (hands) and Tweak Commands (speech bubble) match Orbit. Forms another DICK rule maps to a specific icon keep that rule.
+- Plugin label 1.0.0-beta22.
+
+## 1.0.0-beta21 (test build)
+
+- Magic menu: spells and powers now show the same DICK icons as Wheeler / Orbit Menu NG. Beta 20 only changed the wheels; the menu kept SkyUI's own icons, so Pray (Wintersun) and Tweak Commands (Amazing Follower Tweaks) showed the plain power icon New rule file 46_Dark-Spells-Menu-100.json (form rules, priority -5, below every other DICK rule).
+- Orbit Menu NG / Wheeler: shouts now use DICK's shout icon, the one the Magic menu shows, instead of Orbit's own glyph (a form ID icon per shout).
+- Plugin label 1.0.0-beta21.
+
+## 1.0.0-beta20 (test build)
+
+- Wheeler / Orbit spell icons: removed the colour change added in beta 19 (SkyUI draws each icon in its own colours, so Oakflesh is grey and Candlelight orange, as in the Magic menu).
+- Exact per-spell icons also for spells of installed mods and Creation Club content seen in a dump of a normal save (Odin, Apocalypse, CC spells and others; 33 spells, on top of the 736 official ones). A plugin that is not installed never matches, so they cost nothing.
+- Plugin label 1.0.0-beta20.
+
+## 1.0.0-beta19 (test build)
+
+- Wheeler / Wheeler Refined / Orbit Menu NG: the 736 spells of Skyrim, Dawnguard and Dragonborn now have exact per-spell icons (form ID icons) in the colour the Magic menu shows, taken from a dump of the real Magic menu. KID cannot match effect data, so wards, burden, resistance spells and similar showed the wrong icon. Spells from other mods keep the OCF keyword icons.
+- Plugin label 1.0.0-beta19.
+
+## 1.0.0-beta18 (test build)
+
+- Developer spell icon dump now also records each spell's icon colour (the wheel icons need the colour of the Magic menu icon). Same flag file as beta 17; nothing else changed.
+- Plugin label 1.0.0-beta18.
+
+## 1.0.0-beta17 (test build)
+
+- Developer tool for the Wheeler / Orbit spell icons: while the flag file `Data\SKSE\Plugins\DICK\dump_spell_icons.flag` exists, DICK records the icon label SkyUI shows for every spell row of the Magic menu in `Data\SKSE\Plugins\DICK\cache\spell-icon-labels.json`. Used to give the official spells exact per-spell icons on the wheels (KID cannot match effect data). Off unless the flag file exists; nothing else changed.
+- Plugin label 1.0.0-beta17.
+
+## 1.0.0-beta16 (test build)
+
+- M.I.N.T. coins: the Dram (DE5029) and the main Gibber (DE5027) are not tagged as coins by OCF, so Recent Loot showed the generic cube while the inventory was right. They now get the gold coin icon through explicit PNGII form rules (45_Dark-MINT-100.json), also as Wheeler / Orbit FID icons.
+- Everything from beta 15 (Skooma icon on the wheel, PNGII mod-spell logos at low priority) is included.
+- Plugin label 1.0.0-beta16.
+
+## 1.0.0-beta15 (test build)
+
+- Skooma (Wheeler and Orbit): the wheel's vanilla potion table mapped it by effect to the stamina potion icon, which beat the keyword icon. It now uses the Skooma icon.
+- PNGII mod-spell logos (Kittytail packs, Witcher signs, Apocalypse, Arcanum, Colorful Magic, Forgotten Magic, Hemomancy, Lost Grimoire, Mysticism, Odin, Phenderix, Triumvirate, Shadow Spell Package, Inquisition) are back, at priority -10: DICK's own spell icons win and the logo shows only where DICK has no icon. DICK used to ship these three rule files blank.
+- Plugin label 1.0.0-beta15.
+
+## 1.0.0-beta14 (test build)
+
+Everything in beta13 plus:
+
+- Fixed: with Keyword Item Distributor, the catch-all fallback keywords were processed before the specific ones (KID handles keywords that filter on OCF's keywords last), so weapons all got the generic weapon icon and some jewelry a chest icon. Every DICK keyword now excludes the previous keyword of its item type, which makes KID follow the priority order of the file.
+- New: spell tomes without an OCF school keyword get their school icon by the spell they teach (five fallbacks).
+- New: the Flawed Varla Stone (Curios 0x801) icons, empty, partial and full, in the redesigned version.
+- Changed: the wheel icons are two options again, "Wheeler / Wheeler Refined" (also replaces Wheeler's 60 default category icons) and "Orbit Menu NG" (does not touch Wheeler's files). Both install `DICK_KID.ini`.
+- Plugin label 1.0.0-beta14.
+
+## 1.0.0-beta13 (test build)
+
+Everything in beta12 plus:
+
+- New: Keyword Item Distributor route for the quick access wheel mods (Wheeler, Wheeler Refined, Orbit Menu NG). The installer option now installs `DICK_KID.ini` (to Data; 1252 lines, 1043 keywords, generated from DICK's own icon rules plus SkyUI's default icons) and the matching `KWD_DICK_*.svg` keyword icons, so every item, mod items included, gets its DICK icon on the wheel. Needs Keyword Item Distributor (Object Categorization Framework already requires it). KID reads OCF's keywords (tested).
+- Changed: ONE wheel option covers Wheeler, Wheeler Refined and Orbit Menu NG (all three read the same icon files).
+- Removed: the I4 icon swf (683 icons) and the `0_DICK_WheelIcons.json` rules of betas 9 to 12, which had no effect in Wheeler Refined; the old `KWD_<OCF keyword>` icon files (replaced by the KID keywords).
+- Not covered by KID: the 12 inventory-status rules, rules on armor slot lists, resistances and light items.
+- Plugin label 1.0.0-beta13.
+
+## 1.0.0-beta12 (test build)
+
+Everything in beta11 plus:
+
+- New icon: the Welkynd Stone (Creation Club Curios, ccBGSSSE037-Curios.esl 800) has its own icon, misc_welkyndstone, drawn from the item's model: a teal crystal in its Ayleid holder, turned 45 degrees (also in the Wheeler and Orbit Menu icon sets and the I4 icon file).
+- The skill icons of the Active Effects menu (16 skills) now also replace the skill status icons that SVG and PNG Icon Injector draws.
+- Plugin label 1.0.0-beta12.
+
+## 1.0.0-beta11 (test build)
+
+Everything in beta10 plus:
+
+- Wheeler Refined / Orbit Menu NG: items that no DICK rule matches kept SkyUI's own vanilla icon or the default icon. A new rules file `0_DICK_WheelIcons.json` (installed with the Wheeler / Orbit option, loads before every other rule file) points every item type at the DICK icon file, and the icon file now holds every label PNGII knows (682 icons, 0.8 MB, was 531) so SkyUI's default labels such as lightarmor_body and weapon_bow have DICK icons too.
+- Unchanged without the Wheeler / Orbit option.
+- Plugin label 1.0.0-beta11.
+
+## 1.0.0-beta10 (test build)
+
+Everything in beta9 plus:
+
+- Fixed: the beta 9 icon file made inventory icons change size and flicker. Every icon in `icons.swf` now has an invisible 128x128 background, so SkyUI scales them all the same.
+- Changed: the real `icons.swf` (531 icons) is installed only when the Wheeler / Wheeler Refined or Orbit Menu NG option is ticked; everyone else keeps the invisible empty file, so inventory, QuickLoot and recent loot are not touched.
+- Changed: the FOMOD text for the Wheeler and Orbit options no longer says the boxes are ticked automatically (the installer cannot detect a DLL) and mentions the icon file; original Wheeler is not supported by it.
+- Wheeler Refined 1.3.4 needs an `I4.ini` to use I4 icons (it is not shipped with the mod); a test file is in the DICK work folder (`test_files\Wheeler_Refined_I4.ini`).
+- Plugin label 1.0.0-beta10.
+
+## 1.0.0-beta9 (test build)
+
+Everything in beta8 plus:
+
+- New: `Interface\DICK\icons.swf` is now a real icon file (531 icons built from DICK's SVGs, 0.5 MB) instead of an empty stub. Orbit Menu NG and Wheeler Refined render I4 swf icons, so they can show DICK icons straight from the Inventory Injector rules (effect, school and weight class rules included).
+- Rules that set an icon label without an icon source now name `DICK/icons.swf` as the source (577 rules). PNGII still matches on the label, so inventory, QuickLoot and recent loot should look the same.
+- Known: five spell labels (magic_astral3, magic_desecration, magic_stormcalling, magic_sound, magic_necrom) have no SVG, so they are not in the swf.
+- Plugin label 1.0.0-beta9.
+
+## 1.0.0-beta8 (test build)
+
+Everything in beta7 plus:
+
+- Earrings and ear cuffs keep the earring icon (in the right weight colour) in the inventory even when the item also carries the ring keyword.
+- Wheeler and Orbit Menu: spell tomes of the official and Creation Club plugins show their school icon, and fish show the fish icon (about 120 more item icons).
+- Plugin label 1.0.0-beta8.
+
+## 1.0.0-beta7 (test build)
+
+Everything in beta6 plus:
+
+- The poison spell icon has a larger skull cutout with an even gap to the drop edge at the bottom and sides.
+- Plugin label 1.0.0-beta7.
+
+## 1.0.0-beta6 (test build)
+
+Everything in beta5 plus:
+
+- New poison spell icon: the water drop shape in the poison purple with a skull cut out (replaces the potion bottle used in beta 5).
+- The Thuum icon is also the default Shout icon.
+- Plugin label 1.0.0-beta6.
+
+## 1.0.0-beta5 (test build)
+
+Everything in beta4 plus:
+
+- Bound weapon spells use the bound weapon icon instead of a real weapon icon.
+- Poison damage spells (for example Poison Strikes) use the poison icon instead of the water drop.
+- Magical wards use the ward icon instead of the default armor icon.
+- Earrings and ear cuffs keep the earring icon even when the item also carries a ring keyword.
+- The Thuum icon is stronger and its two glyph groups sit closer together.
+- Plugin label 1.0.0-beta5.
+
+## 1.0.0-beta4 (test build)
+
+Everything in beta3 plus:
+
+- Wheeler and Orbit Menu icons for single items: every item that has its own icon in DICK (unique weapons, quest items, dragon claws, tools, rings, circlets and so on) now gets it in the radial menus. About 1,600 more item icons.
+- Wheeler and Orbit Menu icons for the vanilla potions and poisons (Health, Magicka, Stamina, resists, Magic Resist, poison), chosen by their effect.
+- Plugin label 1.0.0-beta4.
+
+## 1.0.0-beta3 (test build)
+
+Everything in beta2 plus:
+
+- Wheeler and Orbit Menu icons: the Soul Gem Shard and the OCF soul gem pieces now get the amethyst icon (an earlier gem rule overrode it). Where two rules cover the same item, the later rule now wins, as in Inventory Injector.
+- Plugin label 1.0.0-beta3.
+
+## 1.0.0-beta2 (test build)
+
+Everything in beta1 plus:
+
+- The Stones of Barenziah (Unusual Gem, Skyrim.esm 9DFBB) have their own icon, misc_stonebarenziah (also in the Wheeler and Orbit Menu icon sets). It overrides the gem icon in the inventory, QuickLoot and Recent Loot.
+- The Welkynd Stone (Creation Club Curios, ccBGSSSE037-Curios.esl 800) has its own icon, misc_welkyndstone: a teal crystal in its Ayleid holder, drawn from the item's model (also in the Wheeler and Orbit Menu icon sets).
+- The skill icons of the Active Effects menu (alchemy, archery, smithing, sneak and the other 12 skills) also replace the skill status icons that SVG and PNG Icon Injector draws, so both menus use the same icons.
+- Plugin label 1.0.0-beta2.
+
+## 1.0.0-beta1 (test build)
+
+First 1.0.0 test build: the Cowork data work (Wheeler, Wheeler Refined and Orbit Menu NG icon sets, Magic Resist icon, recoloured icons, gems and soul gem fragments, splash without version) plus:
+
+- New "SkyUI Default" preset on every Sorting page (just before Custom): SkyUI's own order, by name A to Z. A sort order that was set to Custom in 0.12.x now shows SkyUI Default (one more preset sits in front of Custom).
+- Grindstone and Workbench: the selected item's Value and Value per Weight in the improve list now show the improved value together with the improved Damage or Armor (the other rows keep their numbers). The item card's value is used.
+- Plugin label 1.0.0-beta1 (numeric version stays 0.12.1 until the final build).
+
 ## 0.12.1
 
 Icon release. The plugin is rebuilt as 0.12.1 with no functional changes (version number only):

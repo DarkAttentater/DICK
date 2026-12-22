@@ -1,4 +1,4 @@
-#include "daedra/Rules.h"
+#include "dick_fx/Rules.h"
 
 #include <nlohmann/json.hpp>
 
@@ -8,7 +8,7 @@
 #include <memory>
 #include <regex>
 
-namespace daedra
+namespace dick::fx
 {
 	namespace
 	{

@@ -554,6 +554,21 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
@@ -561,9 +576,10 @@
     "Type, Name",
     "Type, Value, Name",
     "Type, Weight, Name",
-    "Damage first"
+    "Damage first",
+    "SkyUI Default"
    ],
-   "help": "Type, Damage, Name: weapon type, then damage high to low, then name (default). Type, Name: no damage. Type, Value, Name: then value high to low. Type, Weight, Name: then light to heavy. Damage first: strongest first, all types mixed. Custom: use the five levels below.",
+   "help": "Type, Damage, Name: weapon type, then damage high to low, then name (default). Type, Name: no damage. Type, Value, Name: then value high to low. Type, Weight, Name: then light to heavy. Damage first: strongest first, all types mixed. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -998,13 +1014,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -1589,15 +1621,31 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Type, Effect, Strength",
     "Type, Strength",
     "Strongest first",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Type, Effect, Strength: type, effect grouping, magnitude high to low (default). Type, Strength: no effect grouping. Strongest first: by magnitude only. Name A-Z. Custom: use the five levels below.",
+   "help": "Type, Effect, Strength: type, effect grouping, magnitude high to low (default). Type, Strength: no effect grouping. Strongest first: by magnitude only. Name A-Z. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -1958,13 +2006,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -2319,13 +2383,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -2760,13 +2840,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -3105,13 +3201,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -3434,13 +3546,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -3763,13 +3891,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -4166,13 +4310,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -4521,13 +4681,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -4860,13 +5036,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -5135,13 +5327,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -5528,13 +5736,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -5937,13 +6161,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -6250,13 +6490,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -6561,13 +6817,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -6834,13 +7106,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Gem size, Soul size",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",
@@ -7163,13 +7451,29 @@
        "DESCENDING | CASEINSENSITIVE"
       ]
      ]
+    },
+    {
+     "name": "SkyUI Default",
+     "state1": [
+      [
+       "text",
+       "ASCENDING | CASEINSENSITIVE"
+      ]
+     ],
+     "state2": [
+      [
+       "text",
+       "DESCENDING | CASEINSENSITIVE"
+      ]
+     ]
     }
    ],
    "presetNames": [
     "Grouped by Type",
-    "Name A-Z"
+    "Name A-Z",
+    "SkyUI Default"
    ],
-   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. Custom: use the five levels below.",
+   "help": "Grouped by Type: type, then name (default). Name A-Z: name only. SkyUI Default: SkyUI's own order (by name, A to Z), as without DICK. Custom: use the five levels below.",
    "prefix": [
     [
      "timeRemaining",

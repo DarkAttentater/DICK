@@ -1,9 +1,9 @@
-#include "daedra/TypeClass.h"
+#include "dick_fx/TypeClass.h"
 
 #include <nlohmann/json.hpp>
 #include <regex>
 
-namespace daedra
+namespace dick::fx
 {
 	namespace
 	{

@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-namespace daedra
+namespace dick::fx
 {
 	// A form identified by the plugin that first defines it plus its local id
 	// (light-plugin aware: the adapter supplies the local id, not the load-order id).

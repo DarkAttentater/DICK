@@ -14,7 +14,7 @@
 #include <nlohmann/json.hpp>
 #include <unordered_map>
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	namespace
 	{
@@ -117,6 +117,76 @@ namespace daedra::plugin
 			}
 			if (learned > 0) {
 				SaveLabelCache();
+			}
+			return learned;
+		}
+
+		// 1.0.0 tool (developer, off by default): while the flag file Data/SKSE/Plugins/DICK/dump_spell_icons.flag exists, the icon label SkyUI shows for every spell row of the
+		// open Magic menu is written to Data/SKSE/Plugins/DICK/cache/spell-icon-labels.json (key "plugin|0xLOCALID"). tools/build_wheel_spells_100.py turns the official spells into
+		// per-spell icons for the Wheeler / Orbit Menu wheels (KID cannot match effect data). Open every tab of the Magic menu once.
+		std::map<std::string, std::tuple<std::string, std::string, std::string>> g_spellLabels;  // key -> {label, name, iconColor}
+		std::atomic_bool                                           g_spellPending{ false };
+
+		bool SpellDumpFlag()
+		{
+			std::error_code ec;
+			return std::filesystem::exists("Data/SKSE/Plugins/DICK/dump_spell_icons.flag", ec);
+		}
+
+		int LearnSpellLabels()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (!ui || !ui->IsMenuOpen(RE::MagicMenu::MENU_NAME) || !SpellDumpFlag()) {
+				return -1;
+			}
+			const auto menu = ui->GetMenu(RE::MagicMenu::MENU_NAME);
+			RE::GFxValue list, rows;
+			if (!menu || !menu->uiMovie || !menu->uiMovie->GetVariable(&list, kListPath) || !list.GetMember("_entryList", &rows) || !rows.IsArray() || rows.GetArraySize() == 0) {
+				return -1;
+			}
+			int learned = 0;
+			for (std::uint32_t i = 0; i < rows.GetArraySize(); ++i) {
+				RE::GFxValue row, typeVal, idVal, labelVal, origId;
+				if (!rows.GetElement(i, &row) || !row.IsObject() || !row.GetMember("formType", &typeVal) || !typeVal.IsNumber() || typeVal.GetNumber() == kActiveEffectFormType ||
+					!row.GetMember("formId", &idVal) || !idVal.IsNumber() || !row.GetMember("iconLabel", &labelVal) || !labelVal.IsString() || row.GetMember("dickFormId", &origId)) {
+					continue;
+				}
+				const auto form = RE::TESForm::LookupByID(static_cast<std::uint32_t>(idVal.GetNumber()));
+				if (!form || !form->As<RE::SpellItem>()) {
+					continue;
+				}
+				const auto key = ToString(MakeFormKey(form));
+				const std::string label = labelVal.GetString();
+				if (label.empty() || key == "<none>") {
+					continue;
+				}
+				std::string color;
+				if (RE::GFxValue colorVal; row.GetMember("iconColor", &colorVal)) {
+					if (colorVal.IsNumber()) {
+						color = std::format("#{:06X}", static_cast<std::uint32_t>(colorVal.GetNumber()) & 0xFFFFFF);
+					} else if (colorVal.IsString() && colorVal.GetString()) {
+						color = colorVal.GetString();
+					}
+				}
+				auto [it, inserted] = g_spellLabels.try_emplace(key, std::make_tuple(label, std::string(form->GetName() ? form->GetName() : ""), color));
+				if (inserted || std::get<0>(it->second) != label || std::get<2>(it->second) != color) {
+					std::get<0>(it->second) = label;
+					std::get<2>(it->second) = color;
+					++learned;
+				}
+			}
+			if (learned > 0) {
+				try {
+					nlohmann::json doc;
+					for (const auto& [k, v] : g_spellLabels) {
+						doc["spells"][k] = { { "label", std::get<0>(v) }, { "name", std::get<1>(v) }, { "color", std::get<2>(v) } };
+					}
+					std::error_code ec;
+					std::filesystem::create_directories("Data/SKSE/Plugins/DICK/cache", ec);
+					std::ofstream("Data/SKSE/Plugins/DICK/cache/spell-icon-labels.json") << doc.dump(1);
+					SKSE::log::info("[effects] spell icon dump: {} spells recorded ({} new)", g_spellLabels.size(), learned);
+				} catch (...) {
+				}
 			}
 			return learned;
 		}
@@ -357,7 +427,7 @@ namespace daedra::plugin
 				}
 				RE::GFxValue typeVal, idVal, cardVal, nameVal, origTypeVal;
 				if (!row.GetMember("formType", &typeVal) || !typeVal.IsNumber() ||
-					(row.GetMember("daedraFormType", &origTypeVal) && origTypeVal.IsNumber() ? origTypeVal.GetNumber() : typeVal.GetNumber()) != kActiveEffectFormType ||
+					(row.GetMember("dickFormType", &origTypeVal) && origTypeVal.IsNumber() ? origTypeVal.GetNumber() : typeVal.GetNumber()) != kActiveEffectFormType ||
 					!row.GetMember("formId", &idVal) || !idVal.IsNumber() ||
 					!row.GetMember("effectName", &nameVal) || !nameVal.IsString()) {
 					continue;
@@ -365,9 +435,9 @@ namespace daedra::plugin
 				row.GetMember("cardName", &cardVal);
 				const std::string cardName = cardVal.IsString() ? cardVal.GetString() : "";
 				const std::string effectName = nameVal.GetString();
-				// After iconFromWorn the row's formId is the item's; the effect id is kept in daedraFormId.
+				// After iconFromWorn the row's formId is the item's; the effect id is kept in dickFormId.
 				RE::GFxValue origVal;
-				const bool   hasOrig = row.GetMember("daedraFormId", &origVal) && origVal.IsNumber();
+				const bool   hasOrig = row.GetMember("dickFormId", &origVal) && origVal.IsNumber();
 				const auto   mgefId = static_cast<std::uint32_t>(hasOrig ? origVal.GetNumber() : idVal.GetNumber());
 				++seen;
 
@@ -426,7 +496,7 @@ namespace daedra::plugin
 					setString("cardName", *assign->sourceText);
 				}
 				// Icons come from PNGII, which picks them from the row's form id (and type / keywords). To get the
-				// icon of another form, make the row impersonate that form. Originals are kept in daedra* members.
+				// icon of another form, make the row impersonate that form. Originals are kept in dick* members (dickFormId, dickFormType).
 				{
 					const RE::TESForm* target = nullptr;
 					const char*        via = "";
@@ -453,9 +523,9 @@ namespace daedra::plugin
 						const bool typeDone = !mimic || (curType.IsNumber() && curType.GetNumber() == targetType);
 						if (!(idDone && typeDone)) {
 							RE::GFxValue probe;
-							if (!row.GetMember("daedraFormId", &probe)) {
-								row.SetMember("daedraFormId", idVal);
-								row.SetMember("daedraFormType", typeVal);
+							if (!row.GetMember("dickFormId", &probe)) {
+								row.SetMember("dickFormId", idVal);
+								row.SetMember("dickFormType", typeVal);
 							}
 							bool ok = row.SetMember("formId", RE::GFxValue(targetId));
 							if (mimic) {
@@ -493,9 +563,9 @@ namespace daedra::plugin
 					RE::GFxValue curId;
 					if (row.GetMember("formId", &curId) && curId.IsNumber() && curId.GetNumber() != 0.0) {
 						RE::GFxValue probe;
-						if (!row.GetMember("daedraFormId", &probe)) {
-							row.SetMember("daedraFormId", idVal);
-							row.SetMember("daedraFormType", typeVal);
+						if (!row.GetMember("dickFormId", &probe)) {
+							row.SetMember("dickFormId", idVal);
+							row.SetMember("dickFormType", typeVal);
 						}
 						if (row.SetMember("formId", RE::GFxValue(0.0))) {
 							++changed;
@@ -737,7 +807,7 @@ namespace daedra::plugin
 			const bool isCrafting = a_menuName == RE::CraftingMenu::MENU_NAME;
 			const RE::BSTArray<RE::CraftingSubMenus::ConstructibleObjectMenu::ItemEntry>* recipes = nullptr;
 			int                                                                           selIndex = -1, cardRow = -1;
-			double                                                                        improvedDamage = -1, improvedArmor = -1;
+			double                                                                        improvedDamage = -1, improvedArmor = -1, improvedValue = -1;
 			if (isCrafting) {
 				if (const auto cm = skyrim_cast<RE::CraftingMenu*>(menu.get())) {
 					if (const auto com = skyrim_cast<RE::CraftingSubMenus::ConstructibleObjectMenu*>(cm->GetCraftingSubMenu())) {
@@ -768,6 +838,10 @@ namespace daedra::plugin
 					if (hasArmor) {
 						improvedArmor = d.GetNumber();
 					}
+					// 1.0.0: the item card also shows the improved value (tempering raises it); the list row shows it next to the improved damage and armor
+					if ((hasDamage || hasArmor) && upd.GetMember("value", &d) && d.IsNumber()) {
+						improvedValue = d.GetNumber();
+					}
 					RE::GFxValue nm;
 					if ((hasDamage || hasArmor) && upd.GetMember("name", &nm) && nm.IsString()) {
 						const std::string want = baseName(nm.GetString());
@@ -790,7 +864,7 @@ namespace daedra::plugin
 						}
 						static std::atomic_int s_cardLog{ 0 };
 						static std::string     s_lastCard;
-						std::string            names = std::string(nm.GetString()) + " -> row " + std::to_string(cardRow) + " damage=" + std::to_string(improvedDamage) + " armor=" + std::to_string(improvedArmor);
+						std::string            names = std::string(nm.GetString()) + " -> row " + std::to_string(cardRow) + " damage=" + std::to_string(improvedDamage) + " armor=" + std::to_string(improvedArmor) + " value=" + std::to_string(improvedValue);
 						if (names != s_lastCard && s_cardLog.fetch_add(1) < 20) {
 							s_lastCard = names;
 							SKSE::log::info("[effects] crafting card: {} (selected index {})", names, selIndex);
@@ -1054,6 +1128,26 @@ namespace daedra::plugin
 					if (number(row, "armor", nullptr, cur)) {
 						setNum("infoArmor", std::round(isCardRow && improvedArmor >= 0 ? improvedArmor : cur));
 					}
+					{
+						// Grindstone and Workbench: the selected item shows its improved value and value per weight; the row remembers SkyUI's own value
+						// ("dickBaseValue") so that it goes back when the selection moves on
+						double       w = 0;
+						RE::GFxValue baseV;
+						if (isCardRow && improvedValue >= 0 && (improvedDamage >= 0 || improvedArmor >= 0)) {
+							if (!row.GetMember("dickBaseValue", &baseV) && row.GetMember("infoValue", &baseV) && baseV.IsNumber()) {
+								row.SetMember("dickBaseValue", baseV);
+							}
+							setNum("infoValue", std::round(improvedValue));
+							if (number(row, "weight", nullptr, w)) {
+								setNum("infoValueWeight", w > 0 ? std::round(improvedValue / w * 100.0) / 100.0 : 0.0);
+							}
+						} else if (row.GetMember("dickBaseValue", &baseV) && baseV.IsNumber()) {
+							setNum("infoValue", baseV.GetNumber());
+							if (number(row, "weight", nullptr, w)) {
+								setNum("infoValueWeight", w > 0 ? std::round(baseV.GetNumber() / w * 100.0) / 100.0 : 0.0);
+							}
+						}
+					}
 					auto setStr = [&](const char* a_name, const std::string& a_v) {
 						RE::GFxValue old;
 						if (!row.GetMember(a_name, &old) || !old.IsString() || a_v != old.GetString()) {
@@ -1196,7 +1290,7 @@ namespace daedra::plugin
 	}
 }
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	// beta24: once per session, logs the category (tab) flags of the Magic menu, to learn SkyUI's flag numbers.
 	void LogMagicCategories()
@@ -1302,6 +1396,28 @@ namespace daedra::plugin
 				const auto result = LearnLabels();
 				if (result < 0 && a_retries > 0) {
 					ScheduleLearnLabels(a_retries - 1);
+				}
+			} catch (...) {
+			}
+		});
+	}
+
+	void ScheduleLearnSpellLabels(int a_retries)
+	{
+		if (!SpellDumpFlag() || g_spellPending.exchange(true)) {
+			return;
+		}
+		const auto tasks = SKSE::GetTaskInterface();
+		if (!tasks) {
+			g_spellPending = false;
+			return;
+		}
+		tasks->AddUITask([a_retries]() {
+			g_spellPending = false;
+			try {
+				const auto result = LearnSpellLabels();
+				if (result < 0 && a_retries > 0) {
+					ScheduleLearnSpellLabels(a_retries - 1);
 				}
 			} catch (...) {
 			}

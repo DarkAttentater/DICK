@@ -1,10 +1,10 @@
-#include "daedra/Engine.h"
+#include "dick_fx/Engine.h"
 
 #include <algorithm>
 #include <fstream>
 #include <sstream>
 
-namespace daedra
+namespace dick::fx
 {
 	namespace
 	{

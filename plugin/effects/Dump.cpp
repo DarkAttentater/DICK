@@ -2,7 +2,7 @@
 
 #include <sstream>
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	namespace
 	{
@@ -256,7 +256,7 @@ namespace daedra::plugin
 	}
 }
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	void DumpValue(const char* a_label, const RE::GFxValue& a_value, int a_maxDepth, int a_maxLines)
 	{

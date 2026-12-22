@@ -1,13 +1,13 @@
 #pragma once
 
-#include "daedra/Rules.h"
+#include "dick_fx/Rules.h"
 
 #include <filesystem>
 #include <mutex>
 #include <string>
 #include <unordered_map>
 
-namespace daedra
+namespace dick::fx
 {
 	class Engine
 	{

@@ -1,6 +1,6 @@
 #include "Effects.h"
 
-namespace daedra::plugin
+namespace dick::fx::plugin
 {
 	namespace
 	{
@@ -15,6 +15,7 @@ namespace daedra::plugin
 					}
 					if (a_event && a_event->opening && a_event->menuName == RE::MagicMenu::MENU_NAME) {
 						RequestRowReport();
+						ScheduleLearnSpellLabels(240);
 						ScheduleApply(240);
 						SKSE::log::info("[effects] Magic menu opened: Active Effects icons are {}{}", IconModeName(GetConfig().effectIconMode), GetConfig().applyToMenu ? "" : ", rows left as SkyUI shows them");
 					}
@@ -43,6 +44,7 @@ namespace daedra::plugin
 						return RE::BSEventNotifyControl::kContinue;
 					}
 					if (RE::UI::GetSingleton() && RE::UI::GetSingleton()->IsMenuOpen(RE::MagicMenu::MENU_NAME)) {
+						ScheduleLearnSpellLabels(2);
 						ScheduleApply(2);  // tab switches and filters rebuild the list after input
 					}
 					if (const auto ui = RE::UI::GetSingleton(); ui && (ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) || ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) ||
