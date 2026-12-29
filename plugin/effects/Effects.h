@@ -22,6 +22,7 @@ namespace dick::fx::plugin
 		std::atomic<bool>          strict{ false };             // read when rules are (re)loaded
 		std::atomic<int>           effectIconMode{ 0 };         // 0 source icons, 1 effect icons, 2 off
 		std::atomic<bool>          applyToMenu{ true };         // false: the module only loads rules
+		std::atomic<bool>          performanceMode{ false };    // read item lists only when they changed
 		std::atomic<bool>          enchantIcons{ false };        // Enchantment tab icon labels
 		std::atomic<bool>          iconMimicType{ true };       // iconFrom* also copies the item's form type and keywords onto the row
 		std::atomic<std::uint32_t> reloadKey{ 0 };              // DirectInput scan code, 0 = off
@@ -58,6 +59,10 @@ namespace dick::fx::plugin
 	// Inventory menu: learn the icon label SkyUI / Inventory Injector gave each armor and weapon, for iconFromWorn.
 	void ScheduleLearnLabels(int a_retries);
 	void ScheduleLearnSpellLabels(int a_retries);  // developer dump of the Magic menu spell icon labels (flag file), see Apply.cpp
+	void OnItemsMoved();                 // 1.0.1: something changed container while an item menu is open: read the list again
+	void WriteEarlyIcons();              // 1.0.1: icon files that must exist before the wheel mods and PNG Icon Injector read them
+	void TagArmorByName();               // 1.0.1: type keyword from the name for armor on spare body slots
+	void RequestListRefresh();           // on menu open: forget what was seen and look again
 	void ScheduleTotals(int a_retries);  // fills infoTotalValue / infoTotalWeight on item rows
 	void LoadLabelCache();
 	void DumpValue(const char* a_label, const RE::GFxValue& a_value, int a_maxDepth, int a_maxLines);

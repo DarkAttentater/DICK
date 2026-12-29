@@ -21,6 +21,9 @@ namespace dick::fx::plugin
 					}
 					if (a_event && a_event->opening && (a_event->menuName == RE::InventoryMenu::MENU_NAME || a_event->menuName == RE::ContainerMenu::MENU_NAME ||
 														a_event->menuName == RE::BarterMenu::MENU_NAME || a_event->menuName == RE::GiftMenu::MENU_NAME || a_event->menuName == RE::CraftingMenu::MENU_NAME)) {
+						if (a_event->menuName != RE::CraftingMenu::MENU_NAME) {
+							RequestListRefresh();  // crafting menus always walk; they get no extra passes
+						}
 						ScheduleTotals(240);
 					}
 					if (a_event && a_event->opening && a_event->menuName == RE::InventoryMenu::MENU_NAME) {
@@ -49,7 +52,7 @@ namespace dick::fx::plugin
 					}
 					if (const auto ui = RE::UI::GetSingleton(); ui && (ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) || ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) ||
 																		   ui->IsMenuOpen(RE::BarterMenu::MENU_NAME) || ui->IsMenuOpen(RE::GiftMenu::MENU_NAME) || ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME))) {
-						ScheduleTotals(2);  // tab switches rebuild the rows
+						ScheduleTotals(2);  // cheap unless the list changed (dick::ListGate); crafting always walks
 					}
 					if (cfg.applyToMenu && RE::UI::GetSingleton() && RE::UI::GetSingleton()->IsMenuOpen(RE::InventoryMenu::MENU_NAME)) {
 						ScheduleLearnLabels(2);  // rows get their labels as tabs are viewed
@@ -77,6 +80,23 @@ namespace dick::fx::plugin
 			}
 		};
 
+		// 1.0.1: dropping, storing, taking, buying or selling part of a stack rebuilds rows after the last input; this says when.
+		class MoveSink final : public RE::BSTEventSink<RE::TESContainerChangedEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
+			{
+				try {
+					if (a_event) {
+						OnItemsMoved();
+					}
+				} catch (...) {
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+
+		MoveSink  g_moveSink;
 		MenuSink  g_menuSink;
 		InputSink g_inputSink;
 	}
@@ -87,6 +107,11 @@ namespace dick::fx::plugin
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&g_menuSink);
 		} else {
 			SKSE::log::warn("[effects] UI singleton unavailable, Magic menu events are disabled");
+		}
+		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
+			events->AddEventSink<RE::TESContainerChangedEvent>(&g_moveSink);
+		} else {
+			SKSE::log::warn("[effects] script events unavailable, the list is not re-read when items move");
 		}
 		if (const auto input = RE::BSInputDeviceManager::GetSingleton()) {
 			input->AddEventSink(&g_inputSink);

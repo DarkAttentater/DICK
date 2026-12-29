@@ -1,4 +1,4 @@
-# DICK plugin (SKSE, 1.0.0): sort menu + Active Effects
+# DICK plugin (SKSE, 1.0.1): sort menu + Active Effects
 
 One DLL (`DICK.dll`), one MCM Helper menu ("DICK"), one log (`DICK.log`). No Papyrus of its own; `DICK.esp` is a light plugin holding only the quest MCM Helper needs to list the menu (made by `tools/make_esp_0110.py`). Licence: GPLv3 (see LICENSE and NOTICE; icon assets keep their own credits).
 
@@ -30,7 +30,7 @@ Visual Studio 2022 (C++ workload), CMake 3.21+, vcpkg (`VCPKG_ROOT`), triplet `x
 Remove the old DAEDRA files from your game folder first, otherwise two plugins hook the Magic menu: `Data/SKSE/Plugins/DAEDRA.dll`, `DAEDRA.ini`, the folder `Data/SKSE/Plugins/DAEDRA/` (including its `cache`), and `Documents/My Games/Skyrim Special Edition/SKSE/DAEDRA.log` if you like.
 
 ## In-game checklist: sort menu
-1. `Documents\My Games\Skyrim Special Edition\SKSE\DICK.log` shows "DICK 1.0.0 starting" and "[startup] ...".
+1. `Documents\My Games\Skyrim Special Edition\SKSE\DICK.log` shows "DICK 1.0.1 starting" and "[startup] ...".
 2. MCM > DICK > Inventory Sorting: change the weapon Order, close the MCM, open the inventory (Weapons tab): the order changed. If it did not, check the log for "wrote ...config.txt"; if that line is there, SkyUI is caching config.txt (then a load of a save or restart is needed; tell Claude).
 3. Inventory Columns page: toggle Total Value; the column appears on the next inventory open.
 4. Icons page: Icon thickness Bold, restart the game, check long weapons in Inventory, QuickLoot and Recent Loot.

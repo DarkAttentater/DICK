@@ -1,3 +1,4 @@
+#include <dick/ListGate.h>
 #define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include <doctest/doctest.h>
 
@@ -357,4 +358,17 @@ TEST_CASE("type column: a perk of the same name is weaker evidence than rules")
 	auto unique = TypeFacts(SourceKind::Ability, "some mod.esp", "Shadow Step", "ability");
 	unique.source.perkByName = "unique";
 	CHECK(ClassifyType(unique, rules) == "Unique Perk");
+}
+
+TEST_CASE("list gate walks a list only when it changed")
+{
+	dick::ListGate gate;
+	CHECK(gate.Check({ 0, 500, false }) == dick::ListPass::kFresh);
+	CHECK(gate.Check({ 0, 500, true }) == dick::ListPass::kSkip);
+	CHECK(gate.Check({ 2, 500, true }) == dick::ListPass::kChanged);  // other tab
+	CHECK(gate.Check({ 2, 499, true }) == dick::ListPass::kChanged);  // item gone
+	CHECK(gate.Check({ 2, 499, false }) == dick::ListPass::kChanged);  // rows rebuilt
+	CHECK(gate.Check({ 2, 499, true }) == dick::ListPass::kSkip);
+	gate.Reset();
+	CHECK(gate.Check({ 2, 499, true }) == dick::ListPass::kFresh);
 }

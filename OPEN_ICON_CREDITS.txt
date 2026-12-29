@@ -567,3 +567,5 @@ weapon_warpick -> Steel War Pick mesh by Urwy (URW - Useless Resources - Weapons
 weapon_whip -> own icon shape (traced from the in-game mesh), recoloured from the in-game texture or an own colour scheme
 weapon_woodaxe -> own icon shape (traced from the in-game mesh), recoloured from the in-game texture or an own colour scheme
 weapon_woodsword -> own icon shape (traced from the in-game mesh), recoloured from the in-game texture or an own colour scheme
+book_recipe_spider -> own work (Recipe scroll with spider scroll spider)
+potion_wellbeing -> own work (default potion with a plus, blended colours)

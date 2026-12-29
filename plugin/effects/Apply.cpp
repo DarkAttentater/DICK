@@ -5,13 +5,26 @@
 #include <mutex>
 #include "Effects.h"
 
+#include <dick/ArmorName.h>
+#include <dick/ArmorTypeKeywords.h>
+#include <dick/BodyPiercing.h>
+#include <dick/BookName.h>
+#include <dick/Coins.h>
+#include <dick/ListGate.h>
+#include <dick/LootRules.h>
+#include <dick/SortRender.h>
+#include <dick/WheelFiles.h>
+
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <nlohmann/json.hpp>
+#include <thread>
 #include <unordered_map>
 
 namespace dick::fx::plugin
@@ -38,10 +51,80 @@ namespace dick::fx::plugin
 			}
 		}
 
+		// 1.0.1: SKSE runs a UI task queued by a UI task in the same pass, so Later() counts passes, not frames. This one waits by the clock.
+		void AfterMs(int a_ms, std::function<void()> a_fn)
+		{
+			std::thread([a_ms, fn = std::move(a_fn)]() {
+				std::this_thread::sleep_for(std::chrono::milliseconds(a_ms));
+				if (const auto tasks = SKSE::GetTaskInterface()) {
+					tasks->AddUITask(fn);
+				}
+			}).detach();
+		}
+
 		// Item icon labels learned from the Inventory menu, keyed by "plugin|0xLOCALID" (stable across load orders).
 		std::unordered_map<std::string, std::string> g_itemLabels;
 		std::atomic_bool                              g_learnPending{ false };
 		int                                           g_inventoryReports = 0;  // cap the diagnostic lines
+
+		// 1.0.1: one gate per walk and menu; the walks run only when the gate sees a change.
+		constexpr int                        kFollowUpMs = 250;  // labels and other mods' row data settle a little later
+		dick::ListGate                       g_learnGate;
+		std::map<std::string, dick::ListGate, std::less<>> g_totalsGates;
+		std::atomic_int                      g_learnFollow{ 0 };  // only the follow-up of the latest change runs
+		std::atomic_int                      g_totalsFollow{ 0 };
+		bool                                  g_redraw = false;     // UI thread only: redraw the list even if no value changed
+		int                                   g_written = 0;        // UI thread only: values written by the passes after items moved
+		std::atomic<long long>                g_lastMoveMs{ 0 };
+		std::atomic_bool                      g_moveWaiting{ false };
+
+		// The cheap look at a list: a handful of Scaleform calls, whatever the number of rows.
+		dick::ListState ReadListState(RE::GFxMovieView& a_movie, RE::GFxValue& a_list, RE::GFxValue& a_rows, const char* a_stamp)
+		{
+			dick::ListState state;
+			state.rows = a_rows.GetArraySize();
+			RE::GFxValue index;
+			const char*  source = "not found";
+			for (const char* path : { "_root.Menu_mc.inventoryLists.categoryList._selectedIndex", "_root.Menu_mc.inventoryLists._currCategoryIndex" }) {
+				if (a_movie.GetVariable(&index, path) && index.IsNumber()) {
+					state.category = static_cast<int>(index.GetNumber());
+					source = path;
+					break;
+				}
+			}
+			if (static std::atomic_bool s_logged{ false }; !s_logged.exchange(true)) {
+				SKSE::log::info("[effects] list gate: selected category read from {}", source);
+			}
+			auto marked = [&](std::uint32_t a_i) {
+				RE::GFxValue row;
+				return !a_rows.GetElement(a_i, &row) || !row.IsObject() || row.HasMember(a_stamp);
+			};
+			state.stamped = state.rows == 0 || (marked(0) && marked(state.rows - 1));
+			if (RE::GFxValue selected; state.stamped && a_list.GetMember("_selectedIndex", &selected) && selected.IsNumber()) {
+				const auto i = selected.GetNumber();
+				if (i >= 0 && i < state.rows) {
+					state.stamped = marked(static_cast<std::uint32_t>(i));
+				}
+			}
+			return state;
+		}
+
+		// Logs slow full passes so the next lag report has numbers (at most 30 lines per session).
+		struct PassTimer
+		{
+			const char*                           what;
+			std::uint32_t                         rows;
+			std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+			~PassTimer()
+			{
+				static std::atomic_int s_lines{ 0 };
+				const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+				if (ms >= 5.0 && s_lines.fetch_add(1) < 30) {
+					SKSE::log::info("[perf] {}: {} rows in {:.1f} ms", what, rows, ms);
+				}
+			}
+		};
 
 		std::filesystem::path LabelCachePath()
 		{
@@ -77,19 +160,33 @@ namespace dick::fx::plugin
 			if (!menu->uiMovie->GetVariable(&list, kListPath) || !list.GetMember("_entryList", &rows) || !rows.IsArray() || rows.GetArraySize() == 0) {
 				return -1;
 			}
+			const auto pass = GetConfig().performanceMode ? g_learnGate.Check(ReadListState(*menu->uiMovie, list, rows, "dickLearned")) : dick::ListPass::kFresh;
+			if (pass == dick::ListPass::kSkip) {
+				return 0;
+			}
+			if (pass == dick::ListPass::kChanged) {
+				AfterMs(kFollowUpMs, [mine = ++g_learnFollow] {
+					if (mine == g_learnFollow) {
+						g_learnGate.Reset();
+						ScheduleLearnLabels(2);
+					}
+				});
+			}
+			const PassTimer timer{ "learn labels", rows.GetArraySize() };
 			int learned = 0;
 			int withLabel = 0;
 			int armorRows = 0;
 			for (std::uint32_t i = 0; i < rows.GetArraySize(); ++i) {
 				RE::GFxValue row, typeVal, idVal, labelVal;
-				{
-					RE::GFxValue probeRow, probeLabel;
-					if (rows.GetElement(i, &probeRow) && probeRow.IsObject() && probeRow.GetMember("iconLabel", &probeLabel) && probeLabel.IsString()) {
-						++withLabel;
-					}
+				if (!rows.GetElement(i, &row) || !row.IsObject()) {
+					continue;
 				}
-				if (!rows.GetElement(i, &row) || !row.IsObject() || !row.GetMember("formType", &typeVal) || !typeVal.IsNumber() ||
-					!row.GetMember("formId", &idVal) || !idVal.IsNumber() || !row.GetMember("iconLabel", &labelVal) || !labelVal.IsString()) {
+				row.SetMember("dickLearned", RE::GFxValue(true));
+				if (!row.GetMember("iconLabel", &labelVal) || !labelVal.IsString()) {
+					continue;
+				}
+				++withLabel;
+				if (!row.GetMember("formType", &typeVal) || !typeVal.IsNumber() || !row.GetMember("formId", &idVal) || !idVal.IsNumber()) {
 					continue;
 				}
 				const auto type = static_cast<std::uint32_t>(typeVal.GetNumber());
@@ -801,6 +898,28 @@ namespace dick::fx::plugin
 				}
 				return false;
 			};
+			// 1.0.1: outside the crafting menus (whose rows follow the selection) the rows are only walked when something changed.
+			if (a_menuName != RE::CraftingMenu::MENU_NAME && GetConfig().performanceMode) {
+				auto gate = g_totalsGates.find(a_menuName);
+				if (gate == g_totalsGates.end()) {
+					gate = g_totalsGates.emplace(std::string(a_menuName), dick::ListGate{}).first;
+				}
+				const auto pass = gate->second.Check(ReadListState(movie, list, rows, "dickSeen"));
+				if (pass == dick::ListPass::kSkip) {
+					return 0;
+				}
+				if (pass == dick::ListPass::kChanged) {
+					AfterMs(kFollowUpMs, [mine = ++g_totalsFollow] {
+						if (mine == g_totalsFollow) {
+							for (auto& [name, g] : g_totalsGates) {
+								g.Reset();
+							}
+							ScheduleTotals(1);
+						}
+					});
+				}
+			}
+			const PassTimer timer{ "row data", rows.GetArraySize() };
 			int changed = 0;
 			// Crafting menus (beta21/22): the Smelter and Tanning rack show the item that is broken down; the Grindstone and Workbench show the improved Damage
 			// and Armor of the item the item card is showing (found by name, because SkyUI's selection index does not match the rows).
@@ -986,6 +1105,9 @@ namespace dick::fx::plugin
 				RE::GFxValue row;
 				if (!rows.GetElement(i, &row) || !row.IsObject()) {
 					continue;
+				}
+				if (!isCrafting) {
+					row.SetMember("dickSeen", RE::GFxValue(true));
 				}
 				if (enchSub && GetConfig().enchantIcons) {
 					// Enchantment tab: the row is one of the table's enchantment entries; its index and name must agree before a label is set.
@@ -1235,12 +1357,16 @@ namespace dick::fx::plugin
 					}
 				}
 			}
-			if (changed > 0) {
+			g_written += changed;
+			if (changed > 0 || (g_redraw && !isCrafting)) {
 				RE::GFxValue lists;
 				if (movie.GetVariable(&lists, "_root.Menu_mc.inventoryLists") && lists.HasMember("InvalidateListData")) {
 					lists.Invoke("InvalidateListData");
 				} else {
 					list.Invoke("UpdateList");
+				}
+				if (!isCrafting) {
+					list.Invoke("UpdateList");  // InvalidateListData alone leaves a changed row undrawn until the selection moves (1.0.0 bug)
 				}
 			}
 			if (viewPending && changed == 0) {
@@ -1326,6 +1452,641 @@ namespace dick::fx::plugin
 			} catch (...) {
 			}
 		});
+	}
+
+	void RequestListRefresh()
+	{
+		// Both settings: the list fills after the menu opens, with no input to trigger a read.
+		Later(0, [] {
+			g_learnGate.Reset();
+			g_totalsGates.clear();
+		});
+		for (const int ms : { 170, 670 }) {  // other mods fill row data shortly after the menu opens
+			AfterMs(ms, [] {
+				g_learnGate.Reset();
+				g_totalsGates.clear();
+				ScheduleTotals(2);
+				ScheduleLearnLabels(2);
+			});
+		}
+	}
+
+	namespace
+	{
+		long long NowMs()
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+		}
+
+		// After items moved: forget what was seen, fill every row again and redraw, whether or not anything looks changed.
+		void ForcedPass(int a_atMs)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (!ui) {
+				return;
+			}
+			g_totalsGates.clear();
+			g_redraw = true;
+			g_written = 0;
+			bool open = false;
+			try {
+				for (const std::string_view name : { RE::InventoryMenu::MENU_NAME, RE::ContainerMenu::MENU_NAME, RE::BarterMenu::MENU_NAME, RE::GiftMenu::MENU_NAME }) {
+					if (ui->IsMenuOpen(name)) {
+						open = true;
+						ApplyTotals(name);
+					}
+				}
+			} catch (...) {
+			}
+			g_redraw = false;
+			static std::atomic_int s_lines{ 0 };
+			if (open && s_lines.fetch_add(1) < 60) {
+				SKSE::log::info("[effects] items moved: list read again after {} ms, {} values written", a_atMs, g_written);
+			}
+		}
+
+		void RunForcedPasses()
+		{
+			AfterMs(50, [] { ForcedPass(50); });
+			AfterMs(250, [] {
+				ForcedPass(250);
+				g_moveWaiting = false;
+				if (NowMs() - g_lastMoveMs.load() < 200) {  // more items moved while waiting
+					OnItemsMoved();
+				}
+			});
+		}
+	}
+
+	void OnItemsMoved()
+	{
+		const auto ui = RE::UI::GetSingleton();
+		if (!ui || !(ui->IsMenuOpen(RE::InventoryMenu::MENU_NAME) || ui->IsMenuOpen(RE::ContainerMenu::MENU_NAME) ||
+														ui->IsMenuOpen(RE::BarterMenu::MENU_NAME) || ui->IsMenuOpen(RE::GiftMenu::MENU_NAME))) {
+			return;
+		}
+		g_lastMoveMs = NowMs();
+		if (!g_moveWaiting.exchange(true)) {
+			RunForcedPasses();
+		}
+	}
+
+	namespace
+	{
+		std::vector<dick::LootRule> ReadLootRules()
+		{
+			std::vector<dick::LootRule> out;
+			std::ifstream               in("Data/SKSE/Plugins/InventoryInjector/DICK.json", std::ios::binary);
+			const auto                  doc = in ? nlohmann::json::parse(in, nullptr, false, true) : nlohmann::json();
+			if (!doc.is_object() || !doc.contains("rules") || !doc["rules"].is_array()) {
+				return out;
+			}
+			// a value is a string / number, a list, or { "anyOf": [...] }
+			const auto strings = [](const nlohmann::json& a_v) {
+				const auto list = a_v.is_object() && a_v.contains("anyOf") ? a_v["anyOf"] : a_v.is_array() ? a_v : nlohmann::json::array({ a_v });
+				std::vector<std::string> result;
+				for (const auto& v : list) {
+					if (v.is_string()) {
+						result.push_back(v.get<std::string>());
+					}
+				}
+				return result;
+			};
+			const auto slot = [](const nlohmann::json& a_v) {
+				const auto& v = a_v.is_array() && a_v.size() == 1 ? a_v[0] : a_v;
+				const int   part = v.is_number_integer() ? v.get<int>() : 0;
+				return part >= 30 && part <= 61 ? part : 0;
+			};
+			for (const auto& r : doc["rules"]) {
+				if (!r.is_object() || !r.contains("match") || !r.contains("assign") || !r["assign"].contains("iconLabel")) {
+					continue;
+				}
+				dick::LootRule rule;
+				rule.label = r["assign"].value("iconLabel", "");
+				bool usable = true;
+				for (const auto& [key, value] : r["match"].items()) {
+					std::vector<std::string>* list = key == "keywords"    ? &rule.keywords :
+					                                 key == "weightClass" ? &rule.weights :
+					                                 key == "formId"      ? &rule.formIds :
+					                                 key == "subType"     ? &rule.subTypes :
+					                                 key == "bookType"    ? &rule.bookTypes :
+					                                 key == "actorValue"  ? &rule.actorValues :
+					                                 key == "status"      ? &rule.statuses :
+					                                                        nullptr;
+					if (list) {
+						*list = strings(value);
+						usable = usable && !list->empty();
+					} else if (key == "parts") {
+						rule.part = slot(value);
+						usable = usable && rule.part != 0;
+					} else if (key == "mainPart") {
+						rule.mainPart = slot(value);
+						usable = usable && rule.mainPart != 0;
+					} else if (key == "formType" && value.is_string()) {
+						rule.formType = value.get<std::string>();
+					} else {
+						usable = false;  // needs something only the inventory knows
+					}
+				}
+				for (auto& id : rule.formIds) {
+					id = dick::NormalFormId(id);
+				}
+				if (usable && !rule.label.empty()) {
+					out.push_back(std::move(rule));
+				}
+			}
+			return out;
+		}
+
+		// The icon PNG Icon Injector shows for each iconLabel in the inventory and QuickLoot: its own label-only rules.
+		std::map<std::string, std::string> ReadLabelIcons()
+		{
+			std::map<std::string, std::string>               icons;
+			std::map<std::string, int>                       priorities;
+			std::vector<std::filesystem::path>               files;
+			std::error_code                                  ec;
+			for (const auto& entry : std::filesystem::directory_iterator("Data/SKSE/Plugins/PNGIconInjector", ec)) {
+				if (entry.path().extension() == ".json" && !entry.path().filename().string().starts_with("98_")) {
+					files.push_back(entry.path());
+				}
+			}
+			std::ranges::sort(files);
+			for (const auto& path : files) {
+				std::ifstream in(path, std::ios::binary);
+				const auto    doc = in ? nlohmann::json::parse(in, nullptr, false, true) : nlohmann::json();
+				if (!doc.is_object() || !doc.contains("rules") || !doc["rules"].is_array()) {
+					continue;
+				}
+				for (const auto& r : doc["rules"]) {
+					if (!r.is_object() || !r.contains("match") || !r.contains("icon") || !r["icon"].is_string() || !r["match"].is_object() ||
+						r["match"].size() != 1 || !r["match"].contains("iconLabel")) {
+						continue;
+					}
+					const auto& v = r["match"]["iconLabel"];
+					const auto  list = v.is_object() && v.contains("anyOf") ? v["anyOf"] : v.is_array() ? v : nlohmann::json::array({ v });
+					const int   priority = r.contains("priority") && r["priority"].is_number_integer() ? r["priority"].get<int>() : 50;
+					for (const auto& label : list) {
+						if (!label.is_string()) {
+							continue;
+						}
+						const auto name = label.get<std::string>();
+						if (const auto it = priorities.find(name); it == priorities.end() || priority >= it->second) {
+							priorities[name] = priority;
+							icons[name] = r["icon"].get<std::string>();
+						}
+					}
+				}
+			}
+			return icons;
+		}
+
+		// Recent Loot does not use Inventory Injector, so DICK writes a PNG Icon Injector rule for every item its own rules give an icon.
+		// PNG Icon Injector reads its rules before this runs, so a change shows from the next game start.
+		// a_early: only these items (form ID -> the keyword DICK is about to give it), before the wheel mods and PNG Icon Injector
+		// read their files; nothing else is touched.
+		void WriteRecentLootRules(const std::map<RE::FormID, std::string>* a_early = nullptr)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto rules = ReadLootRules();
+			if (!data) {
+				return;
+			}
+			const auto                                      labelIcons = ReadLabelIcons();
+			std::map<std::string, std::vector<std::string>> byIcon;
+			std::map<std::string, std::string>              iconOf;  // label -> file, "" = none
+			int                                             pieces = 0;
+			std::map<std::string, std::string>              wheel;   // FID_ file name -> svg, for items DICK tagged while loading
+			std::map<std::string, std::string>              svgOf;   // icon file -> svg
+
+			const auto iconFor = [&](const std::string& a_label) -> const std::string& {
+				if (const auto it = iconOf.find(a_label); it != iconOf.end()) {
+					return it->second;
+				}
+				std::string     icon;
+				std::error_code ec;
+				const auto      stem = a_label.substr(0, a_label.find("__"));
+				if (const auto it = labelIcons.find(a_label); it != labelIcons.end()) {
+					icon = it->second;
+				} else {
+					for (const auto& name : { a_label, stem }) {
+						if (std::filesystem::exists("Data/Interface/PNGIconInjector/base/" + name + ".svg", ec)) {
+							icon = "base/" + name + ".svg";
+							break;
+						}
+					}
+				}
+				return iconOf.emplace(a_label, std::move(icon)).first->second;
+			};
+			const auto add = [&](RE::TESForm* a_form, dick::LootItem a_item) {
+				const auto file = a_form ? a_form->GetFile(0) : nullptr;
+				const auto name = a_form ? a_form->GetName() : nullptr;
+				if (!file || !name || !*name) {
+					return;
+				}
+				// the plugin and number in the form ID, not the file that holds the record: they differ for injected records
+				const auto formID = a_form->GetFormID();
+				const bool light = (formID >> 24) == 0xFE;
+				const auto owner = light ? data->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((formID >> 12) & 0xFFF)) :
+				                           data->LookupLoadedModByIndex(static_cast<std::uint8_t>(formID >> 24));
+				if (!owner) {
+					return;  // made while the game runs
+				}
+				const std::string plugin(owner->GetFilename());
+				const auto        local = formID & (light ? 0xFFF : 0xFFFFFF);
+				const auto        id = std::format("{}|0x{:X}", plugin, local);
+				const auto        keywords = a_form->As<RE::BGSKeywordForm>();
+				a_item.formId = dick::NormalFormId(id);
+				const std::string* soon = nullptr;
+				if (a_early) {
+					const auto it = a_early->find(formID);
+					if (it == a_early->end()) {
+						return;
+					}
+					soon = &it->second;
+				}
+				auto label = dick::LootLabelFor(
+					rules, [keywords, soon](const std::string& a_k) { return (soon && a_k == *soon) || (keywords && keywords->HasKeywordString(a_k)); }, a_item);
+				// notes: SkyUI picks their icon itself, no DICK rule names it
+				if (label.empty() && a_item.formType == "Book" && a_item.bookType.empty()) {
+					label = "book_note";
+				}
+				// a "default_" label says DICK has nothing better: leave those to PNG Icon Injector's own rules
+				if (label.empty() || label.starts_with("default_")) {
+					return;
+				}
+				if (const auto& icon = iconFor(label); !icon.empty()) {
+					byIcon[icon].push_back(id);
+					++pieces;
+					bool tagged = soon != nullptr;
+					for (std::uint32_t i = 0; keywords && i < keywords->numKeywords && !tagged; ++i) {
+						const auto             keyword = keywords->keywords[i];
+						const std::string_view tag = keyword ? std::string_view(keyword->formEditorID.c_str()) : std::string_view{};
+						tagged = std::ranges::any_of(std::array{ "DICK_Set_", "DICK_Name_", "DICK_Potion_", "DICK_Book_", "DICK_Misc_" },
+							[tag](std::string_view a_prefix) { return tag.starts_with(a_prefix); });
+					}
+					if (tagged) {
+						auto it = svgOf.find(icon);
+						if (it == svgOf.end()) {
+							std::ifstream     in("Data/Interface/PNGIconInjector/" + icon, std::ios::binary);
+							const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+							it = svgOf.emplace(icon, text.empty() ? text : dick::WheelSvg(text)).first;
+						}
+						if (!it->second.empty()) {
+							wheel[std::format("FID_{}_0X{:X}.svg", plugin, local)] = it->second;
+						}
+					}
+				}
+			};
+			const auto item = [](std::string_view a_formType) {
+				dick::LootItem result;
+				result.formType = a_formType;
+				return result;
+			};
+
+			for (const auto armor : data->GetFormArray<RE::TESObjectARMO>()) {
+				if (!armor) {
+					continue;
+				}
+				auto       facts = item("Armor");
+				const auto type = armor->GetArmorType();
+				facts.slotMask = static_cast<std::uint32_t>(armor->GetSlotMask().underlying());
+				facts.weight = type == RE::BIPED_MODEL::ArmorType::kLightArmor ? "Light" :
+				               type == RE::BIPED_MODEL::ArmorType::kHeavyArmor ? "Heavy" :
+				               armor->HasKeywordString("VendorItemJewelry") || armor->HasKeywordString("ArmorJewelry") ? "Jewelry" : "Clothing";
+				add(armor, facts);
+			}
+			for (const auto weapon : data->GetFormArray<RE::TESObjectWEAP>()) {
+				if (!weapon) {
+					continue;
+				}
+				auto facts = item("Weapon");
+				if (weapon->GetWeaponType() == RE::WEAPON_TYPE::kHandToHandMelee) {
+					facts.subType = "Melee";
+				}
+				add(weapon, facts);
+			}
+			for (const auto book : data->GetFormArray<RE::TESObjectBOOK>()) {
+				if (!book) {
+					continue;
+				}
+				auto facts = item("Book");
+				if (book->TeachesSpell() || book->HasKeywordString("VendorItemSpellTome")) {
+					facts.subType = "SpellTome";
+				}
+				if (static_cast<std::uint32_t>(book->data.type.underlying()) != 0xFF) {
+					facts.bookType = "Book";  // 0xFF = note or scroll
+				}
+				add(book, facts);
+			}
+			for (const auto potion : data->GetFormArray<RE::AlchemyItem>()) {
+				if (!potion) {
+					continue;
+				}
+				auto       facts = item("Potion");
+				const auto effect = potion->GetCostliestEffectItem();
+				const auto av = effect && effect->baseEffect ? effect->baseEffect->data.primaryAV : RE::ActorValue::kNone;
+				if (av == RE::ActorValue::kResistMagic) {
+					facts.actorValue = "MagicResist";
+				}
+				if (potion->IsFood()) {
+					const auto sound = potion->data.consumptionSound;
+					facts.subType = sound && sound->GetFormID() == 0xB6435 ? "Drink" : "Food";  // ITMPotionUse
+				} else if (potion->IsPoison()) {
+					facts.subType = "Poison";
+				} else {
+					// restore / resist potions have their own SkyUI type; everything else is a plain "Potion"
+					using AV = RE::ActorValue;
+					const bool own = av == AV::kHealth || av == AV::kMagicka || av == AV::kStamina || av == AV::kHealRate || av == AV::kMagickaRate ||
+					                 av == AV::kStaminaRate || av == AV::kResistFire || av == AV::kResistShock || av == AV::kResistFrost;
+					facts.subType = own ? "" : "Potion";
+				}
+				add(potion, facts);
+			}
+			for (const auto gem : data->GetFormArray<RE::TESSoulGem>()) {
+				if (!gem) {
+					continue;
+				}
+				auto       facts = item("SoulGem");
+				const auto soul = gem->GetContainedSoul();
+				facts.status = soul == RE::SOUL_LEVEL::kNone ? "Empty" : soul >= gem->GetMaximumCapacity() ? "Full" : "Partial";
+				add(gem, facts);
+			}
+			const auto plain = [&](auto& a_forms, std::string_view a_formType) {
+				for (const auto form : a_forms) {
+					add(form, item(a_formType));
+				}
+			};
+			plain(data->GetFormArray<RE::TESAmmo>(), "Ammo");
+			plain(data->GetFormArray<RE::ScrollItem>(), "Scroll");
+			plain(data->GetFormArray<RE::IngredientItem>(), "Ingredient");
+			plain(data->GetFormArray<RE::TESObjectMISC>(), "MiscItem");
+			plain(data->GetFormArray<RE::TESKey>(), "Key");
+			plain(data->GetFormArray<RE::TESObjectLIGH>(), "Light");
+
+			const std::filesystem::path path = "Data/SKSE/Plugins/PNGIconInjector/98_DICK-RecentLoot.json";
+			if (a_early) {
+				std::error_code mergeError;
+				std::filesystem::create_directories(path.parent_path(), mergeError);
+				const auto merged = dick::MergeIconRules(dick::ReadFile(path), byIcon);
+				if (!merged.empty()) {
+					std::ofstream(path, std::ios::binary) << merged;
+				}
+				const auto early = dick::SyncTaggedWheelIcons(".", wheel, "Data/SKSE/Plugins/DICK/cache/wheel-written.json", true);
+				SKSE::log::info("[effects] early icons (piercings, armor_types.ini, coins): {} items, Recent Loot file {}, {} wheel files written",
+					pieces, merged.empty() ? "unchanged" : "updated", early.written);
+				return;
+			}
+			nlohmann::json doc{ { "version", 1 }, { "rules", nlohmann::json::array() } };
+			for (const auto& [icon, forms] : byIcon) {
+				// above every shipped PNG Icon Injector rule: these follow the inventory's own rules
+				doc["rules"].push_back({ { "match", { { "form", forms } } }, { "priority", 80 }, { "icon", icon } });
+			}
+			const auto                  text = doc.dump(1);
+			std::string                 old;
+			if (std::ifstream in(path, std::ios::binary); in) {
+				old.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+			}
+			std::error_code ec;
+			std::filesystem::create_directories(path.parent_path(), ec);
+			if (old != text) {
+				std::ofstream(path, std::ios::binary) << text;
+			}
+			SKSE::log::info("[effects] Recent Loot: icon rules for {} items{}", pieces, old != text ? ", used from the next game start" : "");
+			const auto sync = dick::SyncTaggedWheelIcons(".", wheel, "Data/SKSE/Plugins/DICK/cache/wheel-written.json");
+			SKSE::log::info("[effects] Wheeler / Orbit icons: {} tagged items, {} folders, {} files written, {} removed, {} left as shipped",
+				wheel.size(), sync.folders, sync.written, sync.removed, sync.kept);
+		}
+	}
+
+	// Potions that restore Health, Magicka and Stamina get the keyword DICK_Potion_WellBeing (their own icon): a rule can only
+	// see a potion's first effect. Fortify effects use the same values but recover afterwards, so they do not count.
+	void TagWellBeingPotions(RE::TESDataHandler* a_data, RE::BGSKeyword* a_keyword)
+	{
+		using Flag = RE::EffectSetting::EffectSettingData::Flag;
+		int tagged = 0;
+		for (const auto potion : a_data->GetFormArray<RE::AlchemyItem>()) {
+			if (!potion || potion->IsFood() || potion->IsPoison()) {
+				continue;
+			}
+			unsigned restores = 0;
+			for (const auto effect : potion->effects) {
+				const auto base = effect ? effect->baseEffect : nullptr;
+				if (!base || base->data.flags.any(Flag::kRecover, Flag::kDetrimental)) {
+					continue;
+				}
+				const auto av = base->data.primaryAV;
+				restores |= av == RE::ActorValue::kHealth  ? 1u :
+				            av == RE::ActorValue::kMagicka ? 2u :
+				            av == RE::ActorValue::kStamina ? 4u :
+				                                             0u;
+			}
+			if (restores == 7u && potion->AddKeyword(a_keyword)) {
+				++tagged;
+			}
+		}
+		SKSE::log::info("[effects] {} Well-being potions (restore all three)", tagged);
+	}
+
+	// Gives armor on spare slots a DICK_Name_<type> keyword from its name (dick/ArmorName.h). DICK.json rules turn it into type and icon;
+	// a real type keyword on the item still wins, because those rules come later.
+	// the game drops most editor IDs; powerofthree's Tweaks keeps them
+	using GetEditorID = const char* (*)(std::uint32_t);
+	GetEditorID TweaksEditorID()
+	{
+		const auto tweaks = REX::W32::GetModuleHandleW(L"po3_Tweaks");
+		return tweaks ? reinterpret_cast<GetEditorID>(REX::W32::GetProcAddress(tweaks, "GetFormEditorID")) : nullptr;
+	}
+
+	// notes, and journals that are also recipes: DICK's own keywords, so all three lists agree
+	void TagBooks(RE::TESDataHandler* a_data, RE::BGSKeyword* a_note, RE::BGSKeyword* a_journal)
+	{
+		const auto editorID = TweaksEditorID();
+		int notes = 0, journals = 0;
+		for (const auto book : a_data->GetFormArray<RE::TESObjectBOOK>()) {
+			const auto name = book ? book->GetName() : nullptr;
+			if (!name || !*name) {
+				continue;
+			}
+			const char* id = editorID ? editorID(book->GetFormID()) : "";
+			const std::string_view edid = id ? id : "";
+			bool recipe = book->HasKeywordString("VendorItemRecipe"), other = book->HasKeywordString("VendorItemSpellTome") || book->TeachesSpell() || book->TeachesSkill();
+			bool journal = book->HasKeywordString("OCF_BookTextJournal") || book->HasKeywordString("VendorItemJournal");
+			for (const auto type : { "Alchemy", "Cooking", "Crafting", "Daedric", "Spider" }) {
+				recipe = recipe || book->HasKeywordString(std::string("OCF_BookTextRecipe_") + type);
+			}
+			for (const auto type : { "OCF_BookTextMap", "IconMap", "OCF_BookTextMissive", "OCF_BookTextSkill", "OCF_BookTextScroll" }) {
+				other = other || book->HasKeywordString(type);
+			}
+			journal = journal || dick::IsJournalName(edid, name);
+			if (journal && recipe) {
+				journals += book->AddKeyword(a_journal) ? 1 : 0;
+			} else if (!journal && !recipe && !other && dick::IsNoteName(edid, name)) {
+				notes += book->AddKeyword(a_note) ? 1 : 0;
+			}
+		}
+		SKSE::log::info("[effects] {} notes and {} recipe journals tagged (editor IDs: {})", notes, journals, editorID ? "yes" : "no, names only");
+	}
+
+	template <class Fn>
+	void ForEachCoin(RE::TESDataHandler* a_data, Fn&& a_fn)
+	{
+		if (const auto editorID = TweaksEditorID()) {
+			for (const auto item : a_data->GetFormArray<RE::TESObjectMISC>()) {
+				const char* id = item ? editorID(item->GetFormID()) : nullptr;
+				if (id && dick::IsCoinEditorID(id)) {
+					a_fn(item);
+				}
+			}
+		}
+		for (const auto local : dick::kCoinsInUpdate) {
+			if (const auto coin = a_data->LookupForm<RE::TESObjectMISC>(local, "Update.esm")) {
+				a_fn(coin);
+			}
+		}
+		if (const auto coin = a_data->LookupForm<RE::TESObjectMISC>(dick::kCoinInBSAssets, "BSAssets.esm")) {
+			a_fn(coin);
+		}
+	}
+
+	void TagCoins(RE::TESDataHandler* a_data, RE::BGSKeyword* a_keyword)
+	{
+		int tagged = 0;
+		ForEachCoin(a_data, [&](RE::TESObjectMISC* a_coin) { tagged += a_coin->AddKeyword(a_keyword) ? 1 : 0; });
+		SKSE::log::info("[effects] {} coins tagged", tagged);
+	}
+
+	dick::ArmorOverrides ReadArmorOverrides(int* a_bad)
+	{
+		std::ifstream file("Data/SKSE/Plugins/DICK/armor_types.ini", std::ios::binary);
+		if (!file) {
+			return {};
+		}
+		const std::string text{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+		return dick::ParseArmorOverrides(text, a_bad);
+	}
+
+	bool IsPiercing(RE::TESObjectARMO* a_armor, const char* a_name, GetEditorID a_editorID)
+	{
+		const char* id = a_editorID ? a_editorID(a_armor->GetFormID()) : "";
+		const auto  file = a_armor->GetFile(0);
+		return dick::IsBodyPiercing(id ? id : "", a_name, file ? file->GetFilename() : "", static_cast<std::uint32_t>(a_armor->GetSlotMask().underlying()));
+	}
+
+	// Wheeler, Orbit Menu and PNG Icon Injector read their files while the game loads, before Keyword Item Distributor is done.
+	// What does not depend on its keywords is written now, so those icons are right on the first start.
+	void WriteEarlyIcons()
+	{
+		const auto data = RE::TESDataHandler::GetSingleton();
+		if (!data) {
+			return;
+		}
+		int        bad = 0;
+		const auto own = ReadArmorOverrides(&bad);
+		const auto editorID = TweaksEditorID();
+		std::map<RE::FormID, std::string> soon;
+		for (const auto armor : data->GetFormArray<RE::TESObjectARMO>()) {
+			const auto name = armor ? armor->GetName() : nullptr;
+			if (!name || !*name) {
+				continue;
+			}
+			if (const auto mine = dick::ArmorOverrideFor(name, own); !mine.empty()) {
+				soon.emplace(armor->GetFormID(), std::format("DICK_Set_{}", mine));
+			} else if (IsPiercing(armor, name, editorID)) {
+				soon.emplace(armor->GetFormID(), "DICK_Set_Piercing");
+			}
+		}
+		ForEachCoin(data, [&](RE::TESObjectMISC* a_coin) { soon.emplace(a_coin->GetFormID(), "DICK_Misc_Coin"); });
+		try {
+			WriteRecentLootRules(&soon);
+		} catch (const std::exception& e) {
+			SKSE::log::warn("[effects] early icons not written: {}", e.what());
+		}
+	}
+
+	void TagArmorByName()
+	{
+		const auto data = RE::TESDataHandler::GetSingleton();
+		const auto factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::BGSKeyword>();
+		if (!data || !factory) {
+			return;
+		}
+		std::map<std::string, RE::BGSKeyword*, std::less<>> keywords;
+		int                                                 tagged = 0, byUser = 0, piercings = 0;
+		dick::ArmorOverrides                                own;
+		const std::filesystem::path ownPath = "Data/SKSE/Plugins/DICK/armor_types.ini";
+		std::error_code             pathError;
+		if (!std::filesystem::exists(ownPath, pathError) && !pathError) {
+			std::filesystem::create_directories(ownPath.parent_path(), pathError);
+			std::ofstream(ownPath) << dick::kArmorOverrideTemplate;
+			SKSE::log::info("[effects] armor_types.ini created with examples");
+		}
+		{
+			int bad = 0;
+			own = ReadArmorOverrides(&bad);
+			SKSE::log::info("[effects] armor_types.ini: {} lines read, {} not understood", own.size(), bad);
+		}
+		const auto editorID = TweaksEditorID();
+		for (const auto armor : data->GetFormArray<RE::TESObjectARMO>()) {
+			const auto name = armor ? armor->GetName() : nullptr;
+			if (!name || !*name) {
+				continue;
+			}
+			// the user's line wins over everything; a real type keyword on the item wins over its name
+			auto       mine = dick::ArmorOverrideFor(name, own);
+			bool       piercing = false;
+			// a body piercing beats the item's own type keywords (OCF often calls them rings), but not the user
+			if (mine.empty()) {
+				if (IsPiercing(armor, name, editorID)) {
+					mine = "Piercing";
+					piercing = true;
+				}
+			}
+			auto type = mine;
+			if (mine.empty() && !std::ranges::any_of(dick::kTypeKeywords, [&](std::string_view a_k) { return armor->HasKeywordString(a_k); })) {
+				type = dick::ArmorTagFor(name, static_cast<std::uint32_t>(armor->GetSlotMask().underlying()));
+			}
+			if (type.empty()) {
+				continue;
+			}
+			const auto id = std::format("DICK_{}_{}", mine.empty() ? "Name" : "Set", type);
+			auto       it = keywords.find(id);
+			if (it == keywords.end()) {
+				const auto keyword = factory->Create();
+				if (!keyword) {
+					return;
+				}
+				keyword->formEditorID = id;
+				data->GetFormArray<RE::BGSKeyword>().push_back(keyword);
+				it = keywords.emplace(id, keyword).first;
+			}
+			if (armor->AddKeyword(it->second)) {
+				++(piercing ? piercings : mine.empty() ? tagged : byUser);
+			}
+		}
+		SKSE::log::info("[effects] armor names: {} pieces typed by name, {} by armor_types.ini, {} body piercings", tagged, byUser, piercings);
+		if (const auto keyword = factory->Create()) {
+			keyword->formEditorID = "DICK_Potion_WellBeing";
+			data->GetFormArray<RE::BGSKeyword>().push_back(keyword);
+			TagWellBeingPotions(data, keyword);
+		}
+		const auto note = factory->Create(), journal = factory->Create();
+		if (note && journal) {
+			note->formEditorID = "DICK_Book_Note";
+			journal->formEditorID = "DICK_Book_Journal";
+			data->GetFormArray<RE::BGSKeyword>().push_back(note);
+			data->GetFormArray<RE::BGSKeyword>().push_back(journal);
+			TagBooks(data, note, journal);
+		}
+		if (const auto coin = factory->Create()) {
+			coin->formEditorID = "DICK_Misc_Coin";
+			data->GetFormArray<RE::BGSKeyword>().push_back(coin);
+			TagCoins(data, coin);
+		}
+		try {
+			WriteRecentLootRules();
+		} catch (const std::exception& e) {
+			SKSE::log::warn("[effects] Recent Loot rules not written: {}", e.what());
+		}
 	}
 
 	void ScheduleTotals(int a_retries)

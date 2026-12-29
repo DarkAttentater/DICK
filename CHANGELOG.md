@@ -4,6 +4,34 @@ Versioning: MAJOR.MINOR.PATCH. 0.9.x = test builds before the first public relea
 and its own zip in `releases\` (older zips are kept for rollback; on 2026-11-09 the 0.9.3 to 0.9.12 zips were moved to `releases\_archive` and the numbering restarted at 0.9.3). 1.0.0 is the first build that passes the in-game checklist with
 AIT, THICC and BOOBIES removed and the borrowed icons replaced. Add one entry per build, newest first.
 
+## 1.0.1 (2026-12-29)
+
+New
+- Performance Mode (DICK menu, System Settings), for stutter with large inventories. Off by default. With it on, DICK reads the item list far less often; turn it off again if totals, columns or icons look out of date.
+- Unread Books First (DICK menu, Inventory Sorting, Books). Off by default.
+- Armor overrides: set the type and icon of any armor yourself. Updates keep your changes. See the DICK Usage Guide.
+- Icons for spider recipes and for potions that restore Health, Magicka and Stamina.
+- Body piercings from mods have their own type and icon.
+
+Changed
+- Modded armor on extra body slots is typed by its name (English names) instead of showing as Cloak, Backpack or Accessory. A type keyword on the item still wins.
+- Underwear shows the panties icon; full lingerie sets keep the corset icon.
+- Cuisses and backpack icons follow the armor weight.
+- Columns are read and filled when a list opens and after items move, without any input.
+
+Fixed
+- Recent Loot and the radial menus (Wheeler, Wheeler Refined, Orbit Menu NG) show the right icons for much more modded gear.
+- Notes, letters, journals and recipes show the right type and icon.
+- All C.O.I.N. and M.I.N.T. coins show the coin icon and read "Coin".
+- Totals no longer stay blank after a stack changes.
+- Body armor tagged as a pouch, and arm and leg accessories, show the right type and icon.
+- A backpack-slot item keeps its own type icon.
+- The version shown on the System Settings page.
+
+Known
+- After installing, updating or adding mods, some Recent Loot and radial menu icons (notes, journals, armor typed by its name, the restore potion) appear from the second game start.
+- The Skyrim SE 1.5.97 build could not be tested.
+
 ## 1.0.0
 
 The first full release. The changes since 0.12.1 are listed here in short; the test builds (1.0.0-beta1 to beta43) below have every detail.

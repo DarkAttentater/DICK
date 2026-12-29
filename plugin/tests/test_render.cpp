@@ -7,8 +7,14 @@
 #include <set>
 #include <sstream>
 
+#include "dick/ArmorName.h"
+#include "dick/BookName.h"
+#include "dick/BodyPiercing.h"
+#include "dick/Coins.h"
 #include "dick/EffectSettings.h"
+#include "dick/LootRules.h"
 #include "dick/SortRender.h"
+#include "dick/WheelFiles.h"
 
 static int g_fail = 0;
 #define CHECK(c) do { if (!(c)) { ++g_fail; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -288,6 +294,156 @@ int main(int argc, char** argv)
 		CHECK(Find(out, "columns.spellIconColumn.state1.sortAttributes").find("<'isEquipped', 'equipState', ") != std::string::npos);
 		CHECK(Find(out, "columns.spellIconColumn.state1.sortOptions").find("<{DESCENDING | NUMERIC}, {DESCENDING | NUMERIC}, ") != std::string::npos);
 		CHECK(Find(out, "columns.weaponIconColumn.state1.sortAttributes").find("equipState") == std::string::npos);
+	}
+	{
+		// 23. 1.0.1 "unread books first": off by default; on = isRead leads the Books order (ahead of equipped) in both arrow states
+		std::vector<std::string> w;
+		auto out = dick::RenderConfig(base, prof, with({}), &w);
+		CHECK(Find(out, "columns.bookIconColumn.state1.sortAttributes").find("isRead") == std::string::npos);
+		for (const char* preset : { "0", "1", "2", "3" }) {
+			out = dick::RenderConfig(base, prof, with({ {"sort/ubooksort", preset}, {"sort/bbookunreadfirst", "1"}, {"sort/bbookequippedfirst", "1"} }), &w);
+			for (const char* st : { "state1", "state2" }) {
+				const std::string pre = std::string("columns.bookIconColumn.") + st;
+				CHECK(Find(out, pre + ".sortAttributes").find("<'isRead', 'isEquipped'") != std::string::npos);
+				CHECK(Find(out, pre + ".sortOptions").find("<{ASCENDING | NUMERIC}, {DESCENDING | NUMERIC}") != std::string::npos);
+			}
+		}
+		CHECK(Find(out, "columns.armorIconColumn.state1.sortAttributes").find("isRead") == std::string::npos);
+	}
+	{
+		// 24. 1.0.1 Performance Mode: off unless the MCM turns it on
+		CHECK(!dick::EffectSettings::From(dick::Ini{}).performanceMode);
+		CHECK(dick::EffectSettings::From(dick::Ini::Parse("[Effects]\nbPerformanceMode = 1\n")).performanceMode);
+	}
+	{
+		// 25. 1.0.1: armor on spare body slots is typed by its name (names from the beta3 test)
+		const auto at = [](int a_slot) { return 1u << (a_slot - 30); };
+		const auto is = [&](const char* a_name, int a_slot, const char* a_type) { return dick::ArmorTypeFromName(a_name, at(a_slot)) == a_type; };
+		CHECK(is("[COCO] CoV Bra 01 (SMP)", 46, "Bra"));
+		CHECK(is("[COCO] CoV Leggings 01", 47, "Pants"));
+		CHECK(is("[COCO] CoV Gloves A1", 58, "Gloves"));
+		CHECK(is("[COCO] CoV Headwear 01", 54, "Head"));
+		CHECK(is("Gold Ring (Left)", 51, "Ring"));
+		CHECK(is("COCO Demon Eve Body Stockings 5", 56, "Stockings"));
+		CHECK(is("Bosmer Engraved Shoulder Cape", 46, "Cloak"));
+		CHECK(is("Raven Hood Pants", 49, "Pants"));
+		CHECK(is("[Mysterious Knight] - Cape (Black)", 47, "Cloak"));
+		CHECK(is("Ritual Mask of Boethiah", 44, "Mask"));
+		CHECK(is("[COCO] Witch Bra IV", 32, "Bra"));
+		CHECK(is("Orcish Armor of the Veil", 32, ""));
+		CHECK(is("Hooded Grey Robes", 32, ""));
+		CHECK(is("Steel Greaves of Muffling", 37, ""));
+		CHECK(is("Traveller's Backpack", 47, "Backpack"));
+		CHECK(is("Spring Outfit", 46, ""));
+		CHECK(is("[COCO] Chaos Sorcerer Arm Metal 01", 58, "Armlet"));
+		CHECK(is("[COCO] Chaos Sorcerer Leg Metal 01", 53, "Cuisses"));
+		CHECK(is("[COCO] Chaos Sorcerer Bra Metal 01", 56, "Bra"));
+		CHECK(is("[COCO] Chaos Sorcerer Top Ribbon 01", 57, "Ribbon"));
+		CHECK(is("[COCO] CoV Leggings 01", 47, "Pants"));
+		CHECK(dick::ArmorTagFor("Spring Outfit", at(49)) == "Spare");
+		CHECK(dick::ArmorTagFor("Spring Outfit", at(46)) == "");
+		CHECK(dick::ArmorTagFor("Iron Armor", at(32)) == "");
+		const std::vector<dick::LootRule> loot{ { {}, 47, {}, "misc_backpack" }, { {}, 47, { "Light" }, "misc_backpack__light" },
+			{ { "OCF_BodyTypeUnderwear" }, 0, {}, "armor_panties" }, { { "OCF_BodyTypeUnderwear" }, 0, { "Light" }, "armor_panties__light" } };
+		const auto under = [](const std::string& k) { return k == "OCF_BodyTypeUnderwear"; };
+		const auto none = [](const std::string&) { return false; };
+		const auto worn = [&](int slot) { return dick::LootItem{ "Armor", "", "Light", "", "", "", "", at(slot) }; };
+		CHECK(dick::LootLabelFor(loot, under, worn(47)) == "armor_panties__light");
+		CHECK(dick::LootLabelFor(loot, none, worn(47)) == "misc_backpack__light");
+		CHECK(dick::LootLabelFor(loot, none, worn(52)) == "");
+		CHECK(dick::NormalFormId("Skyrim.esm|0x000D3EF") == dick::NormalFormId("skyrim.ESM|d3ef"));
+		std::vector<dick::LootRule> books{ { {}, 0, {}, "default_book" }, { {}, 0, {}, "book_spell" }, { {}, 0, {}, "hood" } };
+		books[0].formType = books[1].formType = "Book";
+		books[1].subTypes = { "SpellTome" };
+		books[2].formIds = { dick::NormalFormId("Skyrim.esm|487D8") };
+		CHECK(dick::LootLabelFor(books, none, { "Book" }) == "default_book");
+		CHECK(dick::LootLabelFor(books, none, { "Book", "", "", "SpellTome" }) == "book_spell");
+		CHECK(dick::LootLabelFor(books, none, { "Armor", dick::NormalFormId("Skyrim.esm|0x487D8") }) == "hood");
+		CHECK(dick::LootLabelFor(books, none, { "Weapon" }) == "");
+		int templateBad = 0;
+		CHECK(dick::ParseArmorOverrides(dick::kArmorOverrideTemplate, &templateBad).empty() && templateBad == 0);
+		int bad = 0;
+		const auto own = dick::ParseArmorOverrides("\xEF\xBB\xBF# mine\r\n[COCO] Chaos Sorcerer Top = bra\r\nTop Ribbon=Accessory\r\nLeg = Legs\r\nnonsense\r\nX = Hat?\r\n", &bad);
+		CHECK(own.size() == 3 && bad == 2);
+		CHECK(dick::ArmorOverrideFor("[COCO] Chaos Sorcerer TOP 01", own) == "Bra");
+		CHECK(dick::ArmorOverrideFor("A Top Ribbon", own) == "Ribbon");
+		CHECK(dick::ArmorOverrideFor("Leg Metal", own) == "Cuisses");
+		CHECK(dick::ArmorOverrideFor("Iron Helmet", own) == "");
+		const auto lingerie = dick::ParseArmorOverrides("Mulan Dress = lingerie");
+		CHECK(dick::ArmorOverrideFor("[COCO] Mulan Dress 01 [SMP]", lingerie) == "Lingerie");
+		CHECK(dick::ArmorOverrideFor("[COCO] Mulan Shoes 01", lingerie) == "");
+	}
+	{
+		CHECK(dick::IsNoteName("MS01Letter", "Letter to Selina"));
+		CHECK(dick::IsNoteName("", "A Note"));
+		CHECK(dick::IsNoteName("DLC1_WESC06Orders", "Orders"));
+		CHECK(!dick::IsNoteName("Book3ValuableCharwichKoniingeLettersBookII", "Charwich-Koniinge Letters, v2"));
+		CHECK(!dick::IsNoteName("", "Notes on Racial Phylogeny"));
+		CHECK(!dick::IsNoteName("xxNotebook", "Notebook"));
+		CHECK(!dick::IsNoteName("", "The Borders"));
+		CHECK(dick::IsJournalName("DLC2ExpSpiderExperimentJournal", "Spider Experiment Notes"));
+		CHECK(!dick::IsJournalName("MS01Letter", "Letter to Selina"));
+	}
+	{
+		const auto slot = [](int a_slot) { return 1u << (a_slot - 30); };
+		CHECK(dick::IsBodyPiercing("", "Welkynd Nipple Bars", "x.esp", slot(56)));
+		CHECK(dick::IsBodyPiercing("", "Varla Belly Ring", "x.esp", slot(48)));
+		CHECK(dick::IsBodyPiercing("", "Varla Clit Ring", "x.esp", slot(53)));
+		CHECK(dick::IsBodyPiercing("", "Door Knockers", "Sharkish_Piercings.esp", slot(60)));
+		CHECK(!dick::IsBodyPiercing("", "Varla Earrings", "[Imp] Ayleid Piercings.esp", slot(43)));
+		CHECK(!dick::IsBodyPiercing("", "Varla Circlet", "[Imp] Ayleid Piercings.esp", slot(42)));
+		CHECK(dick::IsBodyPiercing("", "Ebony Medallion Piercings", "x.esp", slot(56)));
+		CHECK(!dick::IsBodyPiercing("", "Vortex Medallion", "Sharkish_Piercings.esp", slot(35)));
+		CHECK(!dick::IsBodyPiercing("", "Pierced Leather Armor", "x.esp", slot(32)));
+		CHECK(!dick::IsBodyPiercing("", "Armor Piercing Gloves", "x.esp", slot(33)));
+		CHECK(!dick::IsBodyPiercing("", "Iron Boots", "x.esp", slot(37)));
+		CHECK(!dick::IsBodyPiercing("", "Eclipse Cloak", "x.esp", slot(46)));
+	}
+	{
+		CHECK(dick::IsCoinEditorID("DES_DrakrDragon"));
+		CHECK(dick::IsCoinEditorID("DES_Mala"));
+		CHECK(!dick::IsCoinEditorID("DES_MalachiteOre"));
+		CHECK(!dick::IsCoinEditorID("Gold001"));
+	}
+	{
+		namespace fs = std::filesystem;
+		CHECK(dick::WheelSvg("<svg viewBox=\"0 0 8 8\" width=\"128\" height=\"128\"><path/></svg>") ==
+		      "<svg width=\"512\" height=\"512\" viewBox=\"0 0 8 8\"><path/></svg>");
+		const auto root = fs::temp_directory_path() / "dick_test_wheeltags";
+		fs::remove_all(root);
+		const auto wheeler = root / "Data/SKSE/Plugins/wheeler/resources/icons_custom";
+		fs::create_directories(wheeler);
+		fs::create_directories(root / "Data/SKSE/Plugins/Orbit Menu/icons_custom");  // no DICK icons here: stays empty
+		std::ofstream(wheeler / "KWD_DICK_x.svg") << "x";
+		std::ofstream(wheeler / "FID_a.esp_0X1.svg") << "shipped";
+		std::map<std::string, std::string> wanted{ { "FID_a.esp_0X1.svg", "mine" }, { "FID_a.esp_0X2.svg", "mine" } };
+		const auto first = dick::SyncTaggedWheelIcons(root, wanted, "cache/wheel.json");
+		CHECK(first.folders == 1 && first.written == 1 && first.kept == 1 && first.removed == 0);
+		CHECK(fs::is_empty(root / "Data/SKSE/Plugins/Orbit Menu/icons_custom"));
+		CHECK(dick::SyncTaggedWheelIcons(root, wanted, "cache/wheel.json").written == 0);
+		wanted["FID_a.esp_0X2.svg"] = "changed";
+		CHECK(dick::SyncTaggedWheelIcons(root, wanted, "cache/wheel.json").written == 1);
+		const auto last = dick::SyncTaggedWheelIcons(root, {}, "cache/wheel.json");
+		CHECK(last.removed == 1 && !fs::exists(wheeler / "FID_a.esp_0X2.svg") && fs::exists(wheeler / "FID_a.esp_0X1.svg"));
+		fs::remove_all(root);
+	}
+	{
+		namespace fs = std::filesystem;
+		const std::string old = R"({"version":1,"rules":[{"match":{"form":["a|0x1","a|0x2"]},"priority":80,"icon":"ring.svg"}]})";
+		const auto merged = nlohmann::json::parse(dick::MergeIconRules(old, { { "pierce.svg", { "a|0x2", "a|0x3" } } }));
+		CHECK(merged["rules"].size() == 2 && merged["rules"][0]["match"]["form"].size() == 1 && merged["rules"][1]["match"]["form"].size() == 2);
+		CHECK(dick::MergeIconRules(merged.dump(), { { "pierce.svg", { "a|0x2" } } }).empty());
+		CHECK(!dick::MergeIconRules("", { { "pierce.svg", { "a|0x9" } } }).empty());
+		const auto root = fs::temp_directory_path() / "dick_test_wheeladd";
+		fs::remove_all(root);
+		const auto wheeler = root / "Data/SKSE/Plugins/wheeler/resources/icons_custom";
+		fs::create_directories(wheeler);
+		std::ofstream(wheeler / "KWD_DICK_x.svg") << "x";
+		dick::SyncTaggedWheelIcons(root, { { "FID_a.esp_0X2.svg", "mine" } }, "cache/wheel.json");
+		const auto added = dick::SyncTaggedWheelIcons(root, { { "FID_a.esp_0X3.svg", "mine" } }, "cache/wheel.json", true);
+		CHECK(added.written == 1 && added.removed == 0 && fs::exists(wheeler / "FID_a.esp_0X2.svg"));
+		CHECK(dick::SyncTaggedWheelIcons(root, {}, "cache/wheel.json").removed == 2);
+		fs::remove_all(root);
 	}
 	std::printf(g_fail ? "%d check(s) FAILED\n" : "all checks passed\n", g_fail);
 	return g_fail ? 1 : 0;

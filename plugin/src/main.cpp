@@ -220,7 +220,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 }
 
 SKSEPluginInfo(
-	.Version = REL::Version{ 1, 0, 0, 0 },  // keep in sync with DICK_VERSION_STR (CMakeLists.txt)
+	.Version = REL::Version{ 1, 0, 1, 0 },  // keep in sync with DICK_VERSION_STR (CMakeLists.txt)
 	.Name = "DICK"sv,
 	.Author = "DarkAttentater"sv,
 	.StructCompatibility = SKSE::StructCompatibility::Dependent,

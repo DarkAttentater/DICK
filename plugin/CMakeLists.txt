@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
-set(DICK_VERSION "1.0.0")  # numeric part, keep in sync with SKSEPluginInfo in src/main.cpp and vcpkg.json
-set(DICK_VERSION_LABEL "1.0.0")  # shown in the log and HUD; betas carry a -betaN suffix
+set(DICK_VERSION "1.0.1")  # numeric part, keep in sync with SKSEPluginInfo in src/main.cpp and vcpkg.json
+set(DICK_VERSION_LABEL "1.0.1")  # shown in the log and HUD; betas carry a -betaN suffix
 project(DICKSort VERSION ${DICK_VERSION} LANGUAGES CXX)
 
 option(DICK_BUILD_PLUGIN "Build the SKSE plugin (needs CommonLibSSE-NG)" ON)

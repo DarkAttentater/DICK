@@ -3421,7 +3421,8 @@
    "equippedSetting": "Sort/bBookEquippedFirst",
    "group": "Books",
    "page": "Inventory Sorting",
-   "short": "Book"
+   "short": "Book",
+   "unreadSetting": "Sort/bBookUnreadFirst"
   },
   {
    "setting": "Sort/uMiscSort",

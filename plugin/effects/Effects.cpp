@@ -110,6 +110,11 @@ namespace dick::fx::plugin
 		cfg.effectIconMode = a_s.effectIconMode;
 		cfg.iconMimicType = a_s.iconMimicType;
 		cfg.enchantIcons = a_s.enchantIcons;
+		static std::atomic<int> s_lastPerf{ -1 };
+		if (s_lastPerf.exchange(a_s.performanceMode) != static_cast<int>(a_s.performanceMode)) {
+			SKSE::log::info("[effects] Performance Mode: {}", a_s.performanceMode ? "on" : "off");
+		}
+		cfg.performanceMode = a_s.performanceMode;
 		cfg.reloadKey = a_s.reloadKey > 0 ? static_cast<std::uint32_t>(a_s.reloadKey) : 0u;
 		cfg.dumpKey = a_s.dumpKey > 0 ? static_cast<std::uint32_t>(a_s.dumpKey) : 0u;
 		spdlog::set_level(ToSpdlog(a_s.logLevel));  // thread-safe
@@ -145,6 +150,13 @@ namespace dick::fx::plugin
 	{
 		try {
 			InstallSinks();
+			// after every other plugin's data-loaded step, so keywords that KID hands out are already on the items
+		WriteEarlyIcons();
+		if (const auto tasks = SKSE::GetTaskInterface()) {
+			tasks->AddTask([] { TagArmorByName(); });
+		} else {
+			TagArmorByName();
+		}
 			LoadLabelCache();
 			ReloadRules();
 		} catch (...) {

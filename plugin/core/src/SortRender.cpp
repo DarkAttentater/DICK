@@ -249,6 +249,17 @@ namespace dick
 						++pos;
 					}
 				}
+				// 1.0.1 "unread first" (Books): read state leads the order, ahead of equipped. SkyUI's own direction (ascending = unread first).
+				if (std::string(st) == "state1" && chain.contains("unreadSetting") && a_settings.GetInt(chain.at("unreadSetting").get<std::string>(), 0) != 0) {
+					nlohmann::json ordered = nlohmann::json::array();
+					ordered.push_back(nlohmann::json::array({ "isRead", "ASCENDING | NUMERIC" }));
+					for (const auto& t : tokens) {
+						if (t.at(0) != "isRead") {
+							ordered.push_back(t);
+						}
+					}
+					tokens = std::move(ordered);
+				}
 				if (std::string(st) == "state1") {
 					forward = tokens;
 				}
